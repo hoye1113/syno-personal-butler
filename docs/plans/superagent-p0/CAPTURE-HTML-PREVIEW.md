@@ -132,3 +132,22 @@ Owner 在飞书讨论公开文章时，希望说「生成 HTML 给我看」后�
 5. 收尾时 Host 无 active domain Task、pending Decision、unknown delivery、handover pending／hold，reconciliation.blocking=false；上述失败 Task 与 queued native run 是后续单独对账项。BrowserSkill 验收 Session 已停止，既有 daemon 保持单实例运行。
 
 结论：生产代码、release、登录保护和负向飞书分支已验收；真实 capture → 正向 HTML 链接 → manifest／hash → 登录态移动端页面仍未完成。下一步必须先单独处理 capture Worker 失败及 lane 对账，再恢复本计划的正向验收。
+
+## Runtime 修复与最终正向闭环（2026-12-02）
+
+### 失败结算与版本契约修复
+
+- `fcc0ccbfccd7b73a5cf5b923cc95565d83416b14` 修复失败结算、迟到产物拒绝、queued 冻结来源恢复及共享 native run 多事件丢失。生产 run2／run3 分别以 `cancel_requested`／`cancelled` 结算，`failureSettlementError=null`，没有自动重跑模型。
+- `07d33bd6769f60dd8080f476b2f81b6e1006979d` 让公开来源准备在没有环境代理时读取既有雷达运行配置。此前 1258 在创建 Task 前直连超时；修复后同一来源成功冻结并创建 run4。
+- `233b11810626b00fb399f94eef68ae705db89187` 将 Worker 路径绑定到 Host 自己所在的 release。此前生产误调旧目录 Worker，其标题断言写死 Claude Code，导致 1275、1291、1258 的通用文章均在 Worker 自断言失败。
+- `d51ecd79dbe113183493b6fad6ac7928ddb90845` 显式向 Worker 传 Host vault 根目录。此前 1296 的模型与证据已成功，但 Markdown 写到隔离测试 vault，Host 重读生产 artifactPath 得到 ENOENT；run5 同样以 `cancel_requested`／`cancelled` 结算，旧产物没有复活或进入生产验收。
+- 最终完整 gate 为 823 tests／817 pass／6 skipped／0 fail，Repository 3607 files、active docs 7 files、模块入口审计及 `git diff --check` 全部通过。当前 release 为 `/Users/hoye/Documents/workspace/syno-personal-butler-releases/20261202T155119399Z-d51ecd79dbe1`，上述代码提交均已 fast-forward 推送 main。
+
+### 真实文章与 HTML 证据
+
+- 新对象 `itemId=1159` 只执行一次「跟进 2026-12-01 4」。`task-radar1159`／native run6 最终为 `completed`／`done`，Result Lane 为 passed，ordinary capture delivery 为 accepted；雷达跟进状态为 `captured`。送达不表示 Owner 已读。
+- 已验收 Markdown 为 `/Users/hoye/Documents/workspace/syno-personal-butler/vault/02-Resources/capture-6ba9387df26a5417105aac57-radar1159.md`。独立重读 SHA-256 为 `33a61245cd6fc8c3669959b941171826398b218b3169254f1341d66baaef0393`，与 fileVersion 完全一致；来源 SHA-256 为 `6ba9387df26a5417105aac57b0e58c3668d8e9a91ae52887d8ead521cb33b30d`，标题、摘要、要点和公开原文结构完整。
+- 同一 chat／Owner 只发送一次「生成 HTML 给我看」，收到真实链接 `https://radar.hoyework.online/reading/a956a3778b8e951f1614feb4`，标题与 `task-radar1159` 正确。`capture-html-preview-created` 事件绑定 contextId `capture:6ba9387df26a5417`；ordinary reply 最终 `sending=0`、`hold=0`，没有 unknown delivery。
+- manifest 为 `/Users/hoye/Documents/workspace/syno-personal-butler/.local-data/article-previews/a956a3778b8e951f1614feb4.json`，HTML 为同目录 `.html`。manifest 的 taskId、contextId、artifactPath、fileVersion、sourceSha256、sourceUrl 全部与 1159 一致；预览 ID 与 `sha256(contextId + "\n" + fileVersion).slice(0, 24)` 独立计算结果一致。HTML SHA-256 为 `e70ae79cf6ada0f2582fd804bf23247c4badc1a6222fbd870a0cc48a8d28e47b`，无 script，唯一外部 URL 是预期公开原文链接。
+- 公网匿名 GET 返回 `302` 且 `Location: /login`。同一浏览器既有登录态下，以 iPhone 14 的 390×844 CSS 视口打开公网链接，实际看到正确标题、摘要、5 个要点、来源链接及默认折叠的公开原文；截图未见横向溢出。截图为 `/tmp/syno-capture-html-production-mobile.png`，BrowserSkill Session 已停止。
+- 收尾时 Host 为 PID `46822`、generation `31`，capture queued、delivery unknown、handover pending／hold 均为 0，reconciliation.blocking=false。1258、1275、1291、1296 的 `cancel_requested` 是已结算历史，不代表 native lane 仍占用。网站 PID `82296` 与 Tunnel PID `8915` 保持单实例，本轮未重启；自然调度 Timer 与翻译降级未触碰。
