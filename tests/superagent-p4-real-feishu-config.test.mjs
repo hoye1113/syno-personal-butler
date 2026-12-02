@@ -76,7 +76,7 @@ test("默认配置逐字段等于当前隔离值", () => {
   assert.equal(config.stateFile, "/Users/hoye/Documents/workspace/syno-p0-real-test/local/state/feishu-channel.json");
   assert.equal(config.lockFile, "/Users/hoye/Documents/workspace/syno-p0-real-test/runtime/locks/feishu-test-channel.lock");
   assert.equal(config.articlePreviewRoot, "/Users/hoye/Documents/workspace/syno-p0-real-test/local/article-previews");
-  assert.equal(config.workerPath, "/Users/hoye/Documents/workspace/syno-personal-butler-p0/experiments/superagent-p0/real-worker-probe.mjs");
+  assert.equal(config.workerPath, path.join(path.dirname(CONFIG_MODULE), "real-worker-probe.mjs"));
 });
 
 test("显式 isolated-test 与默认完全一致", () => {

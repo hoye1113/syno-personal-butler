@@ -5,7 +5,7 @@ import path from "node:path";
 export const ISOLATED_TEST_ROOT = "/Users/hoye/Documents/workspace/syno-p0-real-test";
 export const ISOLATED_TEST_APP_ID = "cli_aa77744deff89c02";
 export const SOURCE_URL = "https://code.claude.com/docs/en/best-practices";
-export const WORKER_PATH = "/Users/hoye/Documents/workspace/syno-personal-butler-p0/experiments/superagent-p0/real-worker-probe.mjs";
+export const WORKER_PATH = path.join(import.meta.dirname, "real-worker-probe.mjs");
 
 export const ISOLATED_TEST_MODE = "isolated-test";
 export const PRODUCTION_MODE = "production";
