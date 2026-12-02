@@ -75,6 +75,7 @@ test("默认配置逐字段等于当前隔离值", () => {
   assert.equal(config.memoryRoot, "/Users/hoye/Documents/workspace/syno-p0-real-test/runtime/p3-memory-artifacts");
   assert.equal(config.stateFile, "/Users/hoye/Documents/workspace/syno-p0-real-test/local/state/feishu-channel.json");
   assert.equal(config.lockFile, "/Users/hoye/Documents/workspace/syno-p0-real-test/runtime/locks/feishu-test-channel.lock");
+  assert.equal(config.articlePreviewRoot, "/Users/hoye/Documents/workspace/syno-p0-real-test/local/article-previews");
   assert.equal(config.workerPath, "/Users/hoye/Documents/workspace/syno-personal-butler-p0/experiments/superagent-p0/real-worker-probe.mjs");
 });
 
@@ -100,6 +101,7 @@ test("合法 production 合成配置通过且派生路径正确", () => withTemp
   assert.equal(config.knowledgeIndexFile, path.join(env.SYNO_P0_RUNTIME_ROOT, "p2-knowledge-index.json"));
   assert.equal(config.stateFile, path.join(env.SYNO_P0_LOCAL_DATA_ROOT, "state", "feishu-channel.json"));
   assert.equal(config.lockFile, `${path.join(env.SYNO_P0_LOCAL_DATA_ROOT, "state", "feishu-channel.json")}.lock`);
+  assert.equal(config.articlePreviewRoot, path.join(env.SYNO_P0_LOCAL_DATA_ROOT, "article-previews"));
   assert.equal(config.chatFile, path.join(env.SYNO_P0_RUNTIME_ROOT, "test-chat.json"));
   // Test and production values never leak into each other.
   assert.notEqual(config.appId, ISOLATED_TEST_APP_ID);

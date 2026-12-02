@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import { buildDocumentAst } from "../experiments/superagent-p0/p5-radar/document-model.mjs";
+import { createCaptureHtmlPreview } from "../experiments/superagent-p0/capture-html-preview.mjs";
 import { createRadarSiteServer } from "../experiments/superagent-p0/p5-radar/site-server.mjs";
 import { createRadarSiteStore } from "../experiments/superagent-p0/p5-radar/site-store.mjs";
 import { openStore } from "../experiments/superagent-p0/p5-radar/store.mjs";
@@ -322,4 +324,84 @@ test("radar authentication protects HTML and APIs without exposing credentials",
     body: JSON.stringify({ itemId: 1, reaction: "like" }),
   });
   assert.equal(opaqueReaction.status, 403);
+});
+
+async function previewFixture(root) {
+  const source = "公开原文。\n\n第二段。\n";
+  const sourceSha256 = createHash("sha256").update(source).digest("hex");
+  const markdown = `---\nsource_url: "https://example.com/article"\nsource_content_sha256: ${sourceSha256}\nworker: OpenCode\nmodel: opencode-go/deepseek-v4.1-flash\n---\n# 预览标题\n\n## 摘要\n\n首屏摘要。\n\n## 要点\n\n- 第一个要点足够长。\n- 第二个要点足够长。\n- 第三个要点足够长。\n\n## 公开原文\n\n${source.trim()}\n`;
+  const artifactPath = path.join(root, "capture.md");
+  await fs.writeFile(artifactPath, markdown, { mode: 0o600 });
+  return createCaptureHtmlPreview({
+    taskId: "task-preview",
+    contextId: "capture:preview-fixture",
+    artifactPath,
+    fileVersion: createHash("sha256").update(markdown).digest("hex"),
+    sourceSha256,
+    previewRoot: path.join(root, "article-previews"),
+    publicOrigin: "https://radar.example.com",
+  });
+}
+
+test("article preview route requires the existing login and serves hardened HTML only", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "p5-site-preview-"));
+  const authFile = path.join(root, "auth.json");
+  await fs.writeFile(authFile, JSON.stringify({ password: "preview password" }), { mode: 0o600 });
+  const preview = await previewFixture(root);
+  const previewRoot = path.join(root, "article-previews");
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const { origin } = await runningServer(t, {
+    authFile, articlePreviewRoot: previewRoot, allowInsecure: false,
+  });
+
+  const anonymous = await fetch(`${origin}/reading/${preview.id}`, { redirect: "manual" });
+  assert.equal(anonymous.status, 302);
+  assert.equal(anonymous.headers.get("location"), "/login");
+
+  const login = await fetch(`${origin}/login`, {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/x-www-form-urlencoded" },
+    body: "password=preview+password",
+    redirect: "manual",
+  });
+  assert.equal(login.status, 303);
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+
+  const page = await fetch(`${origin}/reading/${preview.id}`, { headers: { Cookie: cookie } });
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("content-type"), /^text\/html/u);
+  assert.equal(page.headers.get("cache-control"), "no-store");
+  assert.equal(page.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(page.headers.get("x-frame-options"), "DENY");
+  const csp = page.headers.get("content-security-policy");
+  assert.match(csp, /default-src 'none'/u);
+  assert.match(csp, /style-src 'unsafe-inline'/u);
+  assert.match(csp, /frame-ancestors 'none'/u);
+  assert.match(await page.text(), /首屏摘要/u);
+
+  assert.equal((await fetch(`${origin}/reading/${"0".repeat(24)}`, { headers: { Cookie: cookie } })).status, 404);
+  assert.equal((await fetch(`${origin}/reading/${preview.id}%2F..%2F${preview.id}`, { headers: { Cookie: cookie } })).status, 404);
+  const outside = path.join(root, "outside.html");
+  await fs.writeFile(outside, "<!doctype html><title>outside</title>", { mode: 0o600 });
+  const escapedId = "a".repeat(24);
+  await fs.symlink(outside, path.join(previewRoot, `${escapedId}.html`));
+  assert.equal((await fetch(`${origin}/reading/${escapedId}`, { headers: { Cookie: cookie } })).status, 404);
+  assert.equal((await fetch(`${origin}/reading/${preview.id}`, { method: "POST", headers: { Cookie: cookie } })).status, 405);
+});
+
+test("article preview route is absent when no preview root is configured", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "p5-site-preview-off-"));
+  const authFile = path.join(root, "auth.json");
+  await fs.writeFile(authFile, JSON.stringify({ password: "preview password" }), { mode: 0o600 });
+  const preview = await previewFixture(root);
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const { origin } = await runningServer(t, { authFile, allowInsecure: false });
+  const login = await fetch(`${origin}/login`, {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/x-www-form-urlencoded" },
+    body: "password=preview+password",
+    redirect: "manual",
+  });
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  assert.equal((await fetch(`${origin}/reading/${preview.id}`, { headers: { Cookie: cookie } })).status, 404);
 });

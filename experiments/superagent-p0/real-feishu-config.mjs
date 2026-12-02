@@ -118,6 +118,8 @@ const derive = (base) => {
     // 旧版 standalone 运行目录只作冻结修订输入：不迁移、不覆盖，新版候选仍写入隔离 worktree 后合回 vault。
     legacyProjectRoot: path.join(base.runtimeRoot, "p3-project-artifacts"),
     memoryRoot: path.join(base.runtimeRoot, "p3-memory-artifacts"),
+    // Article previews are separate from both the radar database and the vault; the site serves them read-only.
+    articlePreviewRoot: path.join(base.localDataRoot, "article-previews"),
     stateFile,
     lockFile,
   });

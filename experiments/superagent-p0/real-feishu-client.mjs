@@ -185,6 +185,7 @@ const { parseCandidateMarkdown } = await import("./idea-object.mjs");
 const { MODEL_LABEL: PROJECT_MODEL_LABEL, readFrozenPrevious } = await import("./project-worker-contract.mjs");
 const { MODEL_LABEL: MEMORY_MODEL_LABEL } = await import("./memory-worker-contract.mjs");
 const { canonicalMemorySnapshot, memorySnapshot, parseMemorySnapshot } = await import("./memory-object.mjs");
+const { createCaptureHtmlPreview } = await import("./capture-html-preview.mjs");
 const { KnowledgeStore } = await import("../../packages/syno-core/knowledge-store.mjs");
 const { ProcessFileLock } = await import("../../packages/syno-core/process-lock.mjs");
 // Release verification loads the real entry's complete static/dynamic import graph, then exits before storage or credentials.
@@ -442,6 +443,49 @@ const projectSuccessText = async (trace, evidence) => {
   ].join("\n");
 };
 
+
+const captureHtmlPreviewFromFeishu = async (message) => {
+  const capture = butler.latestCapture({ chatId: message.chatId, ownerId: message.senderId });
+  if (!capture) {
+    return { text: "没有找到本 Chat 中由你最近完成并通过验收的公开文章收录，未生成 HTML。请先发送公开文章链接完成收录。" };
+  }
+  const publicOrigin = String(process.env.P5_RADAR_SITE_ORIGIN || "").trim();
+  if (!publicOrigin) {
+    return { text: "文章 HTML 预览需要先配置 P5_RADAR_SITE_ORIGIN，才能生成登录保护链接；本次未创建预览。" };
+  }
+  try {
+    const preview = await createCaptureHtmlPreview({
+      taskId: capture.taskId,
+      contextId: capture.contextId,
+      artifactPath: capture.artifactPath,
+      fileVersion: capture.fileVersion,
+      sourceSha256: capture.sourceSha256,
+      previewRoot: config.articlePreviewRoot,
+      publicOrigin,
+      sourceUrl: capture.sourceUrl,
+    });
+    await appendCaptureEvent({
+      messageId: message.id,
+      status: "capture-html-preview-created",
+      taskId: capture.taskId,
+      contextId: capture.contextId,
+      previewId: preview.id,
+      at: new Date().toISOString(),
+    });
+    return {
+      text: `文章解读 HTML 已生成：${preview.title}\nTask：${capture.taskId}\n预览：${preview.url}\n沿用雷达站登录密码；页面需登录后访问。`,
+    };
+  } catch (error) {
+    await appendCaptureEvent({
+      messageId: message.id,
+      status: "capture-html-preview-rejected",
+      taskId: capture.taskId,
+      error: String(error.message || error).slice(0, 300),
+      at: new Date().toISOString(),
+    });
+    return { text: `文章预览未生成：${String(error.message || error).slice(0, 300)}` };
+  }
+};
 
 const captureFromFeishu = async (message, native = butler.specialist("capture"), source = { sourcePath: config.sourcePath, sourceUrl: config.sourceUrl, sourceMaterial: "verified-public-browser-snapshot" }) => {
   let execution;
@@ -1911,6 +1955,7 @@ const handleMessage = async (message) => {
   if (routed.domain === "radar") return radarFromFeishu(routed, message);
   if (routed.domain === "plugin") return pluginFromFeishu(routed);
   if (routed.domain === "capture") {
+    if (routed.action === "html-preview") return captureHtmlPreviewFromFeishu(message);
     startCapture(message);
     return { deferredDelivery: true };
   }

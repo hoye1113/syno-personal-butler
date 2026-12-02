@@ -36,6 +36,10 @@ function writeCapture(execution) {
   writeFileSync(execution.artifactPath, markdown, { flag: "wx" });
 }
 
+function captureMarkdown({ title, body, sourceUrl, sourceSha256 }) {
+  return `---\nsource_url: ${JSON.stringify(sourceUrl)}\nsource_content_sha256: ${sourceSha256}\nworker: OpenCode\nmodel: opencode-go/deepseek-v4.1-flash\n---\n# ${title}\n\n## 摘要\n\n${title} 的摘要。\n\n## 要点\n\n- 第一个要点足够长。\n- 第二个要点足够长。\n- 第三个要点足够长。\n\n## 公开原文\n\n${body.trim()}\n`;
+}
+
 test("one Root Router and Specialist Registry share one fact log without cross-domain rule loss", async () => {
   const { root, options, documentA, documentB } = fixture();
   const runtime = openNativeButlerRuntime(options);
@@ -96,6 +100,139 @@ test("unified Runtime restart does not rewrite identical rules", () => {
     assert.equal(recovered.factCount(), before);
   } finally {
     recovered.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("capture html intent routes explicitly and never steals project or idea text", () => {
+  const { root, options } = fixture();
+  const runtime = openNativeButlerRuntime(options);
+  try {
+    for (const text of [
+      "生成 HTML 给我看",
+      "生成html给我看",
+      "把文章解读生成 HTML",
+      "把文章解读生成html给我看",
+      "请生成文章 HTML 预览",
+    ]) {
+      assert.deepEqual(runtime.route(text, []), { status: "routed", domain: "capture", action: "html-preview" }, text);
+    }
+    assert.notEqual(runtime.route("项目计划生成 HTML 给我看", []).action, "html-preview");
+    assert.notEqual(runtime.route("继续想法：生成 HTML 给我看", []).action, "html-preview");
+    assert.equal(runtime.route(SOURCE_URL, []).domain, "capture");
+    assert.equal(runtime.route(SOURCE_URL, []).action, undefined);
+  } finally {
+    runtime.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("latestCapture binds a Task to its own capture.request event inside a shared run", () => {
+  const { root, options } = fixture();
+  const runtime = openNativeButlerRuntime(options);
+  const targetSource = "Target public article body.\n";
+  const targetPath = path.join(root, "source-target.txt");
+  const targetUrl = "https://example.com/target-article";
+  const otherSource = "Another owner's public article body.\n";
+  const otherPath = path.join(root, "source-other.txt");
+  writeFileSync(targetPath, targetSource);
+  writeFileSync(otherPath, otherSource);
+  const targetCapture = runtime.captureSource({
+    sourcePath: targetPath, sourceUrl: targetUrl, sourceMaterial: "verified-public-browser-snapshot",
+  });
+  const otherCapture = runtime.captureSource({
+    sourcePath: otherPath, sourceUrl: "https://example.com/other-article", sourceMaterial: "verified-public-browser-snapshot",
+  });
+  try {
+    // Hold the single capture lane so both later requests merge into one queued run whose first event belongs to another Owner.
+    const held = runtime.specialist("capture").begin(message("om_held"));
+    assert.throws(
+      () => otherCapture.begin({ appId: "cli_test", messageId: "om_other", chatId: "oc_other", ownerId: "ou_other" }),
+      /queued/u,
+    );
+    assert.throws(() => targetCapture.begin(message("om_target")), /queued/u);
+    const queued = runtime.queued("capture");
+    assert.equal(queued.length, 2);
+    assert.equal(new Set(queued.map((item) => item.nativeRunId)).size, 1, "both events must share one native run");
+
+    writeCapture(held);
+    runtime.specialist("capture").complete(held);
+
+    const target = targetCapture.begin(message("om_target"));
+    writeFileSync(target.artifactPath, captureMarkdown({
+      title: "目标对象", body: targetSource, sourceUrl: targetUrl,
+      sourceSha256: createHash("sha256").update(targetSource).digest("hex"),
+    }), { flag: "wx" });
+    targetCapture.complete(target);
+
+    const selected = runtime.latestCapture({ chatId: "oc_test", ownerId: "ou_test" });
+    assert.equal(selected.taskId, target.taskId);
+    assert.equal(selected.eventId, "om_target");
+    assert.equal(selected.sourceUrl, targetUrl);
+    assert.equal(selected.chatId, "oc_test");
+    assert.equal(selected.ownerId, "ou_test");
+    assert.equal(runtime.latestCapture({ chatId: "oc_other", ownerId: "ou_other" }), null);
+  } finally {
+    runtime.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("latestCapture selects only the same chat and Owner's newest accepted capture across restart", () => {
+  const { root, options } = fixture();
+  let runtime = openNativeButlerRuntime(options);
+  const chatId = "oc_test";
+  const ownerId = "ou_test";
+  try {
+    assert.equal(runtime.latestCapture({ chatId, ownerId }), null);
+
+    const first = runtime.specialist("capture").begin(message("om_capture_first"));
+    writeFileSync(first.artifactPath, captureMarkdown({
+      title: "对象甲", body: source, sourceUrl: SOURCE_URL, sourceSha256,
+    }), { flag: "wx" });
+    assert.equal(runtime.latestCapture({ chatId, ownerId }), null, "running Task must stay invisible");
+    runtime.specialist("capture").complete(first);
+    const selected = runtime.latestCapture({ chatId, ownerId });
+    assert.equal(selected.taskId, first.taskId);
+    assert.equal(selected.contextId, first.contextId);
+    assert.equal(selected.artifactPath, first.artifactPath);
+    assert.equal(selected.sourceSha256, sourceSha256);
+    assert.equal(selected.sourceUrl, SOURCE_URL);
+    assert.match(selected.fileVersion, /^[a-f0-9]{64}$/u);
+    assert.equal(runtime.latestCapture({ chatId: "oc_other", ownerId }), null);
+    assert.equal(runtime.latestCapture({ chatId, ownerId: "ou_other" }), null);
+
+    runtime.close();
+    runtime = openNativeButlerRuntime(options);
+    assert.equal(runtime.latestCapture({ chatId, ownerId }).taskId, first.taskId);
+
+    const sourceB = "Public article BETA.\n\nOnly object B text.\n";
+    const sourceBPath = path.join(root, "source-b.txt");
+    writeFileSync(sourceBPath, sourceB);
+    const captureB = runtime.captureSource({
+      sourcePath: sourceBPath, sourceUrl: "https://example.com/beta", sourceMaterial: "verified-public-browser-snapshot",
+    });
+    const second = captureB.begin(message("om_capture_second"));
+    writeFileSync(second.artifactPath, captureMarkdown({
+      title: "对象乙", body: sourceB, sourceUrl: "https://example.com/beta",
+      sourceSha256: createHash("sha256").update(sourceB).digest("hex"),
+    }), { flag: "wx" });
+    captureB.complete(second);
+    const newest = runtime.latestCapture({ chatId, ownerId });
+    assert.equal(newest.taskId, second.taskId);
+    assert.notEqual(newest.contextId, first.contextId);
+    assert.equal(newest.sourceUrl, "https://example.com/beta");
+
+    const sourceC = "Public article GAMMA running.\n";
+    const sourceCPath = path.join(root, "source-c.txt");
+    writeFileSync(sourceCPath, sourceC);
+    const captureC = runtime.captureSource({
+      sourcePath: sourceCPath, sourceUrl: "https://example.com/gamma", sourceMaterial: "verified-public-browser-snapshot",
+    });
+    captureC.begin(message("om_capture_third"));
+    assert.equal(runtime.latestCapture({ chatId, ownerId }).taskId, second.taskId, "newer running Task must stay invisible");
+  } finally {
+    runtime.close();
     rmSync(root, { recursive: true, force: true });
   }
 });

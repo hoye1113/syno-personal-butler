@@ -182,6 +182,56 @@ export function openNativeButlerRuntime({
     return { status: execution.status ?? "routed", domain: "memory", decisionId, execution };
   }
 
+  /**
+   * Read-only selection of one accepted capture for this chat and Owner. It never reads other domains'
+   * bodies, never guesses, and uses the native run order so a Host restart sees the same newest object.
+   */
+  function latestCapture({ chatId, ownerId }) {
+    if (!chatId || !ownerId) return null;
+    const view = openBusinessView(db);
+    const candidates = [];
+    for (const task of view.select("records", { kind: "task", state: "completed" })) {
+      if (typeof task.context_id !== "string" || !task.context_id.startsWith("capture:")) continue;
+      if (!Number.isInteger(task.run_id) || !task.id.startsWith("task-")) continue;
+      // A native run can carry several capture.request events, so bind the Task to its own message event
+      // (`task-<messageId>` ↔ `event.key`) instead of trusting the run's first event.
+      const messageId = task.id.slice("task-".length);
+      let event = null;
+      for (const link of view.select("run_events", { run_id: task.run_id })) {
+        const candidate = view.get("events", link.event_id);
+        if (candidate?.type === "capture.request" && candidate.key === messageId) {
+          event = candidate;
+          break;
+        }
+      }
+      if (!event) continue;
+      let detail;
+      try { detail = JSON.parse(event.detail); } catch { continue; }
+      if (detail.chatId !== chatId || detail.ownerId !== ownerId) continue;
+      const verification = task.verification_id
+        ? view.get("records", `verification:${task.verification_id}`)
+        : null;
+      if (!verification?.passed || typeof verification.file_hash !== "string") continue;
+      candidates.push({
+        taskId: task.id,
+        contextId: task.context_id,
+        contextVersion: task.context_version,
+        attemptId: task.completed_attempt ?? task.current_attempt,
+        artifactPath: task.acceptance.path,
+        fileVersion: verification.file_hash,
+        sourceSha256: task.acceptance.hash,
+        sourceUrl: detail.sourceUrl,
+        chatId: detail.chatId,
+        ownerId: detail.ownerId,
+        eventId: event.key,
+        nativeEventId: event.id,
+        nativeRunId: task.run_id,
+      });
+    }
+    candidates.sort((left, right) => right.nativeRunId - left.nativeRunId);
+    return candidates[0] ?? null;
+  }
+
   /** Minimal host wiring: parse one inbound text, then either ask, select, confirm or dispatch to a Specialist. */
   function handle(message) {
     const routed = route(message.text, message.documentIds);
@@ -231,6 +281,7 @@ export function openNativeButlerRuntime({
     specialist: (domain) => specialists.get(domain),
     captureSource,
     route,
+    latestCapture,
     createRouteDecision,
     selectRoute,
     confirmDecision,

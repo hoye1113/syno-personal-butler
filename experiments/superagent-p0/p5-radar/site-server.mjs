@@ -82,7 +82,7 @@ function loginPage(message = "") {
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>进入信息雷达</title><link rel="stylesheet" href="/styles.css"></head><body class="login-body"><main class="login-sheet"><p class="eyebrow">P5 · DAILY RADAR</p><h1>回到今天的阅读。</h1><p>这是你的私人雷达站，请输入访问密码。</p><form method="post" action="/login"><label for="password">访问密码</label><input id="password" name="password" type="password" autocomplete="current-password" required autofocus><button class="primary-button" type="submit">进入雷达站</button><p class="form-error" role="alert">${message}</p></form></main></body></html>`;
 }
 
-export async function createRadarSiteServer({ home, stateHome = home, databasePath = "", schedulerStateFile = "", authFile = "", publicOrigin = "", allowInsecure = false }) {
+export async function createRadarSiteServer({ home, stateHome = home, databasePath = "", schedulerStateFile = "", authFile = "", publicOrigin = "", allowInsecure = false, articlePreviewRoot = "" }) {
   if (!allowInsecure && !authFile) throw new Error("公网雷达站必须配置 authFile；仅本地开发可显式 allowInsecure");
   const store = createRadarSiteStore({ home, stateHome, publicOrigin });
   const content = openRadarContent({ databasePath });
@@ -182,6 +182,33 @@ export async function createRadarSiteServer({ home, stateHome = home, databasePa
       if (url.pathname === "/styles.css" && req.method === "GET") {
         return send(res, 200, await fs.readFile(path.join(ROOT, "styles.css")), "text/css; charset=utf-8");
       }
+      if (url.pathname.startsWith("/reading/")) {
+        if (!articlePreviewRoot) return send(res, 404, { error: "页面不存在" });
+        if (req.method !== "GET") return send(res, 405, { error: "只允许 GET" }, "application/json; charset=utf-8", { Allow: "GET" });
+        if (!authorized(req)) return send(res, 302, "", "text/plain; charset=utf-8", { Location: "/login" });
+        const id = url.pathname.slice("/reading/".length);
+        if (!/^[a-f0-9]{24}$/u.test(id)) return send(res, 404, { error: "页面不存在" });
+        let rootReal;
+        try {
+          rootReal = await fs.realpath(articlePreviewRoot);
+        } catch (error) {
+          if (error.code === "ENOENT") return send(res, 404, { error: "页面不存在" });
+          throw error;
+        }
+        let file;
+        try {
+          file = await fs.realpath(path.resolve(rootReal, `${id}.html`));
+        } catch (error) {
+          if (error.code === "ENOENT") return send(res, 404, { error: "页面不存在" });
+          throw error;
+        }
+        const relative = path.relative(rootReal, file);
+        if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return send(res, 404, { error: "页面不存在" });
+        const html = await fs.readFile(file);
+        return send(res, 200, html, "text/html; charset=utf-8", {
+          "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        });
+      }
       if (!authorized(req)) {
         if (url.pathname.startsWith("/api/")) return send(res, 401, { error: "需要登录" });
         return send(res, 302, "", "text/plain; charset=utf-8", { Location: "/login" });
@@ -249,6 +276,7 @@ export async function startRadarSiteServerFromEnv() {
     schedulerStateFile: process.env.P5_RADAR_SCHEDULER_STATE || "",
     authFile: process.env.P5_RADAR_AUTH_FILE || "",
     publicOrigin: process.env.P5_RADAR_SITE_ORIGIN || "",
+    articlePreviewRoot: process.env.P5_ARTICLE_PREVIEW_ROOT || "",
     allowInsecure: process.env.P5_RADAR_ALLOW_INSECURE === "1",
   });
   const port = Number(process.env.P5_RADAR_SITE_PORT || 61210);
