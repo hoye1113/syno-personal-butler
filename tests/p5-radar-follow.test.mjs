@@ -75,6 +75,26 @@ test("radar capture source freezes real stored content and is reused without ref
   assert.match(await fs.readFile(first.sourcePath, "utf8"), /真实正文/u);
 });
 
+test("radar capture fetch uses the runtime proxy when no environment proxy is supplied", async (t) => {
+  const home = await fixture(t);
+  const store = openStore({ file: path.join(home, "p5-radar.db") });
+  store.seedSources([{ id: "test", name: "Test", kind: "rss" }]);
+  const inserted = store.insertItem({ sourceId: "test", externalId: "proxy", title: "Proxy", url: "https://example.com/proxy", content: "", kind: "article" });
+  store.close();
+  await fs.writeFile(path.join(home, "config.json"), JSON.stringify({ proxy: "http://fixture-proxy:7890" }));
+  let receivedProxy;
+  await prepareRadarCaptureSource({
+    home,
+    itemId: inserted.id,
+    proxy: "",
+    fetchArticle: async (_url, { proxy }) => {
+      receivedProxy = proxy;
+      return { text: "公开正文 ".repeat(100) };
+    },
+  });
+  assert.equal(receivedProxy, "http://fixture-proxy:7890");
+});
+
 test("legacy queued radar events recover only the exact frozen URL and hash", async (t) => {
   const home = await fixture(t);
   const directory = path.join(home, "capture-sources");

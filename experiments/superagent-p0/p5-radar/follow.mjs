@@ -85,7 +85,14 @@ export async function prepareRadarCaptureSource({ home, itemId, proxy = "", fetc
   if (!["http:", "https:"].includes(sourceUrl.protocol)) throw new Error("只收录公开 HTTP/HTTPS 内容");
   let content = String(item.content || "").trim();
   if (item.kind !== "video" && content.length < 500) {
-    const fetched = await fetchArticle(item.url, { proxy });
+    let fetchProxy = proxy;
+    if (!fetchProxy) {
+      try {
+        const runtimeConfig = JSON.parse(await fs.readFile(path.join(home, "config.json"), "utf8"));
+        fetchProxy = String(runtimeConfig.proxy || "");
+      } catch {}
+    }
+    const fetched = await fetchArticle(item.url, { proxy: fetchProxy });
     content = String(fetched.text || fetched.content || fetched || "").trim();
   }
   if (content.length < 200) throw new Error("公开正文或字幕不足，未创建收录 Task；请先对账来源");
