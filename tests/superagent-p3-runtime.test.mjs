@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { executeNative } from "../packages/syno-autoloop/examples/syno-p0/commands.ts";
 import { openNativeButlerRuntime } from "../experiments/superagent-p0/native-butler-runtime.mjs";
 import { answerKnowledgeQuery, knowledgeDocumentId } from "../experiments/superagent-p0/knowledge-query.mjs";
 
@@ -233,6 +235,124 @@ test("latestCapture selects only the same chat and Owner's newest accepted captu
     assert.equal(runtime.latestCapture({ chatId, ownerId }).taskId, second.taskId, "newer running Task must stay invisible");
   } finally {
     runtime.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("capture failure releases the native lane and rejects late artifacts", () => {
+  const { root, options } = fixture();
+  const runtime = openNativeButlerRuntime(options);
+  const capture = runtime.specialist("capture");
+  try {
+    const failed = capture.begin(message("om_capture_failed"));
+    assert.throws(() => capture.begin(message("om_after_failure")), /当前事件保持 queued/u);
+    assert.equal(runtime.queued("capture").length, 1);
+
+    const trace = capture.fail(failed);
+    assert.equal(trace.taskState, "cancel_requested");
+    assert.equal(trace.nativeRunState, "cancelled");
+    assert.equal(capture.fail(failed).taskState, "cancel_requested", "failure settlement must be idempotent");
+
+    writeCapture(failed);
+    assert.throws(() => capture.complete(failed), /取消/u, "late artifacts must not pass after failure settlement");
+
+    const next = capture.begin(runtime.queued("capture")[0]);
+    assert.equal(next.messageId, "om_after_failure");
+    assert.equal(next.state, "running");
+  } finally {
+    runtime.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("queued capture preserves its frozen source and rejects source substitution", () => {
+  const { root, options } = fixture();
+  const runtime = openNativeButlerRuntime(options);
+  const targetSource = "Queued radar public source.\n";
+  const targetPath = path.join(root, "queued-radar.md");
+  const targetUrl = "https://example.com/queued-radar";
+  const otherPath = path.join(root, "other-source.md");
+  writeFileSync(targetPath, targetSource);
+  writeFileSync(otherPath, "A different public source must never replace the queued input.\n");
+  const targetCapture = runtime.captureSource({
+    sourcePath: targetPath, sourceUrl: targetUrl, sourceMaterial: "verified-public-radar-snapshot",
+  });
+  const otherCapture = runtime.captureSource({
+    sourcePath: otherPath, sourceUrl: "https://example.com/other", sourceMaterial: "verified-public-radar-snapshot",
+  });
+  try {
+    const held = runtime.specialist("capture").begin(message("om_source_held"));
+    assert.throws(() => runtime.specialist("capture").begin(message("om_queued_first")), /当前事件保持 queued/u);
+    assert.throws(() => targetCapture.begin({ ...message("om_queued_radar"), worker: "Pi" }), /当前事件保持 queued/u);
+    const queued = runtime.queued("capture").find((item) => item.messageId === "om_queued_radar");
+    assert.equal(queued.sourcePath, targetPath);
+    assert.equal(queued.sourceUrl, targetUrl);
+    assert.equal(queued.sourceSha256, createHash("sha256").update(targetSource).digest("hex"));
+    assert.equal(queued.sourceMaterial, "verified-public-radar-snapshot");
+    runtime.specialist("capture").fail(held);
+
+    assert.throws(() => otherCapture.begin(queued), /来源/u, "a queued event must not claim a different source");
+    const resumed = targetCapture.begin(queued);
+    assert.equal(resumed.messageId, "om_queued_radar");
+    assert.equal(targetCapture.trace(resumed.taskId).sourceSha256, createHash("sha256").update(targetSource).digest("hex"));
+    const beforeRejectedReplay = runtime.factCount();
+    assert.throws(() => otherCapture.begin(queued), /来源/u, "an existing Task must also reject source substitution");
+    assert.equal(runtime.factCount(), beforeRejectedReplay, "rejected replay must not route into another Context");
+    writeFileSync(resumed.artifactPath, `---\nsource_url: "${targetUrl}"\nsource_content_sha256: ${createHash("sha256").update(targetSource).digest("hex")}\nworker: Pi\nmodel: opencode-go/deepseek-v4.1-flash\n---\n${targetSource}`);
+    assert.equal(targetCapture.complete(resumed).taskState, "completed", "completion must use this event's Worker inside a shared run");
+    assert.equal(targetCapture.complete(resumed).nativeRunState, "claimed", "completed replay must leave siblings executable");
+    const remaining = runtime.queued("capture");
+    assert.deepEqual(remaining.map((item) => item.messageId), ["om_queued_first"], "a shared run must not swallow its sibling event");
+    const first = runtime.specialist("capture").begin(remaining[0]);
+    writeCapture(first);
+    assert.equal(runtime.specialist("capture").complete(first).taskState, "completed");
+    assert.equal(runtime.queued("capture").length, 0);
+    assert.equal(targetCapture.trace(resumed.taskId).nativeRunState, "done");
+  } finally {
+    runtime.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("legacy queued capture without sourcePath resumes after restart with its exact frozen source", () => {
+  const { root, options } = fixture();
+  const targetSource = "Legacy queued radar public source.\n";
+  const targetPath = path.join(root, "legacy-radar.md");
+  const targetUrl = "https://example.com/legacy-radar";
+  writeFileSync(targetPath, targetSource);
+  const targetSha256 = createHash("sha256").update(targetSource).digest("hex");
+  let runtime = openNativeButlerRuntime(options);
+  let held;
+  try {
+    held = runtime.specialist("capture").begin(message("om_legacy_held"));
+    runtime.close();
+    runtime = null;
+
+    const db = new DatabaseSync(options.databasePath);
+    try {
+      executeNative(db, "ingest", ["feishu-test", {
+        id: "om_legacy_radar", type: "capture.request", subject: `capture:${targetSha256.slice(0, 16)}`,
+        summary: "公开文章收录",
+        detail: JSON.stringify({
+          sourceUrl: targetUrl, sourceSha256: targetSha256, sourceMaterial: "verified-public-radar-snapshot",
+          worker: "OpenCode", appId: "cli_test", chatId: "oc_test", ownerId: "ou_test",
+        }),
+      }], Date.now(), { secret: "syno-p3-isolated-native-test", publicUrl: "" });
+    } finally { db.close(); }
+
+    runtime = openNativeButlerRuntime(options);
+    runtime.specialist("capture").fail(held);
+    const queued = runtime.queued("capture")[0];
+    assert.equal(queued.messageId, "om_legacy_radar");
+    assert.equal(queued.sourcePath, null);
+    const capture = runtime.captureSource({
+      sourcePath: targetPath, sourceUrl: targetUrl, sourceMaterial: "verified-public-radar-snapshot",
+    });
+    const resumed = capture.begin(queued);
+    assert.equal(resumed.taskId, "task-om_legacy_radar");
+    assert.equal(capture.trace(resumed.taskId).sourceSha256, targetSha256);
+  } finally {
+    runtime?.close();
     rmSync(root, { recursive: true, force: true });
   }
 });

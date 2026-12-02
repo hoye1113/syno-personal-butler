@@ -12,7 +12,7 @@ import { createP5HostRunner, createP5Scheduler } from "./p5-radar/host.mjs";
 import { publishRadarSiteDigest } from "./p5-radar/site-digest.mjs";
 import { createRadarSiteStore } from "./p5-radar/site-store.mjs";
 import { buildWeeklyDoc } from "./p5-radar/weekly-doc.mjs";
-import { applyRadarFeedback, prepareRadarCaptureSource, recoverableRadarFollows, resolveRadarCandidates, resolveRadarMarkedFollows } from "./p5-radar/follow.mjs";
+import { applyRadarFeedback, prepareRadarCaptureSource, recoverableRadarFollows, resolveQueuedCaptureSource, resolveRadarCandidates, resolveRadarMarkedFollows } from "./p5-radar/follow.mjs";
 import { executePluginCommand } from "./plugin-control.mjs";
 import { resolveRealFeishuConfig } from "./real-feishu-config.mjs";
 
@@ -487,6 +487,25 @@ const captureHtmlPreviewFromFeishu = async (message) => {
   }
 };
 
+const failCapture = async ({ message, execution, native, evidencePath, attemptPath, error, status = "no-success-receipt" }) => {
+  const detail = String(error.stderr || error.message || error).slice(-1200);
+  let failureTrace = null;
+  let settlementError = null;
+  try {
+    failureTrace = native.fail(execution);
+  } catch (failureError) {
+    settlementError = String(failureError.message || failureError).slice(0, 500);
+  }
+  await appendCaptureEvent({
+    messageId: message.id, status, evidencePath, attemptPath, nativeRunId: execution.runId,
+    trace: failureTrace, failureSettlementError: settlementError, error: detail, at: new Date().toISOString(),
+  });
+  const settlement = settlementError
+    ? `失败结算也未完成，不能认定 lane 已释放：${settlementError}`
+    : "本次尝试已取消并释放 lane；迟到产物不能通过验收";
+  return { text: `本次收录未取得成功回执，不会自动重跑模型；${settlement}。请先对账：${attemptPath}\n错误：${detail}` };
+};
+
 const captureFromFeishu = async (message, native = butler.specialist("capture"), source = { sourcePath: config.sourcePath, sourceUrl: config.sourceUrl, sourceMaterial: "verified-public-browser-snapshot" }) => {
   let execution;
   try {
@@ -547,10 +566,9 @@ const captureFromFeishu = async (message, native = butler.specialist("capture"),
       return deliver();
     } catch (error) {
       if (error.code !== "ENOENT") {
-        await appendCaptureEvent({ messageId: message.id, status: "recovery-rejected", error: String(error.message || error).slice(0, 300), at: new Date().toISOString() });
-        return { text: `既有产物未通过复核，未自动重跑模型：${String(error.message || error).slice(0, 300)}` };
+        return failCapture({ message, execution, native, evidencePath, attemptPath, error, status: "recovery-rejected" });
       }
-      return { text: `该消息已有执行标记但没有产物或成功证据，未自动重跑模型；请先对账：${attemptPath}` };
+      return failCapture({ message, execution, native, evidencePath, attemptPath, error });
     }
   }
   if (!marker) {
@@ -598,9 +616,7 @@ const captureFromFeishu = async (message, native = butler.specialist("capture"),
     });
     return deliver();
   } catch (error) {
-    const detail = String(error.stderr || error.message || error).slice(-1200);
-    await appendCaptureEvent({ messageId: message.id, status: "no-success-receipt", evidencePath, attemptPath, nativeRunId: execution.runId, error: detail, at: new Date().toISOString() });
-    return { text: `本次收录未取得成功回执，不会自动重跑模型；请先对账：${attemptPath}\n错误：${detail}` };
+    return failCapture({ message, execution, native, evidencePath, attemptPath, error });
   }
 };
 
@@ -616,7 +632,30 @@ const drainCaptureQueue = async () => {
     do {
       captureDrainRequested = false;
       for (const queued of native.queued()) {
-        const result = await captureFromFeishu({ id: queued.messageId, chatId: queued.chatId, senderId: queued.ownerId, worker: queued.worker });
+        let source;
+        try {
+          source = await resolveQueuedCaptureSource({
+            queued,
+            defaultSource: {
+              sourcePath: config.sourcePath,
+              sourceUrl: config.sourceUrl,
+              sourceMaterial: "verified-public-browser-snapshot",
+              sourceSha256: createHash("sha256").update(await fs.readFile(config.sourcePath, "utf8")).digest("hex"),
+            },
+            radarHome: p5Home,
+          });
+        } catch (error) {
+          await appendCaptureEvent({
+            messageId: queued.messageId, status: "capture-drain-source-unmatched",
+            nativeRunId: queued.nativeRunId, sourceUrl: queued.sourceUrl, sourceSha256: queued.sourceSha256,
+            error: String(error.message || error).slice(0, 500), at: new Date().toISOString(),
+          });
+          return;
+        }
+        const result = await captureFromFeishu(
+          { id: queued.messageId, chatId: queued.chatId, senderId: queued.ownerId, worker: queued.worker },
+          butler.captureSource(source), source,
+        );
         if (result.queued) break;
       }
     } while (captureDrainRequested);
@@ -1118,11 +1157,7 @@ async function followRadarItems(message, command) {
   };
   await site.setFollow(item.itemId, follow);
   await applyRadarFeedback({ home: p5Home, itemId: item.itemId, action: "follow" });
-  trackCapture(executeRadarFollow(follow).catch(async (error) => {
-    await site.setFollow(item.itemId, { ...follow, status: "failed", error: String(error.message || error).slice(0, 500) });
-    await notifyRadarFollowFailure(follow, error);
-    await appendCaptureEvent({ messageId, status: "background-radar-follow-failed", error: String(error.message || error).slice(0, 300), at: new Date().toISOString() });
-  }));
+  trackRadarFollow(follow);
   return radarFollowText("pending", item, execution.taskId);
 }
 
@@ -1168,14 +1203,7 @@ async function notifyRadarFollowFailure(follow, error) {
 async function recoverRadarFollows() {
   const state = await readJson(path.join(p5StateHome, "radar-follow-state.json"));
   for (const follow of recoverableRadarFollows(state)) {
-    trackCapture(executeRadarFollow(follow).catch(async (error) => {
-      const site = radarSite();
-      await site.setFollow(follow.itemId, { ...follow, status: "failed", error: String(error.message || error).slice(0, 500) });
-      await notifyRadarFollowFailure(follow, error);
-      await appendCaptureEvent({
-        messageId: follow.messageId, status: "radar-follow-recovery-failed", error: String(error.message || error).slice(0, 300), at: new Date().toISOString(),
-      });
-    }));
+    trackRadarFollow(follow, { recovery: true });
   }
 }
 
@@ -1185,6 +1213,28 @@ const trackCapture = (promise) => {
   void promise.finally(() => backgroundCaptures.delete(promise));
   return promise;
 };
+const trackRadarFollow = (follow, { recovery = false } = {}) => trackCapture((async () => {
+  try {
+    await executeRadarFollow(follow);
+  } catch (error) {
+    await radarSite().setFollow(follow.itemId, { ...follow, status: "failed", error: String(error.message || error).slice(0, 500) });
+    await notifyRadarFollowFailure(follow, error);
+    await appendCaptureEvent({
+      messageId: follow.messageId,
+      status: recovery ? "radar-follow-recovery-failed" : "background-radar-follow-failed",
+      error: String(error.message || error).slice(0, 300), at: new Date().toISOString(),
+    });
+  } finally {
+    try {
+      await requestCaptureDrain();
+    } catch (error) {
+      await appendCaptureEvent({
+        messageId: follow.messageId, status: "radar-follow-drain-failed",
+        error: String(error.message || error).slice(0, 300), at: new Date().toISOString(),
+      });
+    }
+  }
+})());
 const startCapture = (message) => {
   trackCapture(captureFromFeishu(message)
     .then((result) => result?.queued ? null : requestCaptureDrain())

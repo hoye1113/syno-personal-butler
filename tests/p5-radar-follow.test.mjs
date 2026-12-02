@@ -7,7 +7,7 @@ import test from "node:test";
 
 import { openNativeButlerRuntime } from "../experiments/superagent-p0/native-butler-runtime.mjs";
 import { parseRadarCommand } from "../experiments/superagent-p0/p5-radar/command.mjs";
-import { prepareRadarCaptureSource, recoverableRadarFollows, resolveRadarCandidates, resolveRadarMarkedFollows } from "../experiments/superagent-p0/p5-radar/follow.mjs";
+import { findFrozenRadarCaptureSource, prepareRadarCaptureSource, recoverableRadarFollows, resolveQueuedCaptureSource, resolveRadarCandidates, resolveRadarMarkedFollows } from "../experiments/superagent-p0/p5-radar/follow.mjs";
 import { createRadarSiteStore } from "../experiments/superagent-p0/p5-radar/site-store.mjs";
 import { openStore } from "../experiments/superagent-p0/p5-radar/store.mjs";
 import { publishRadarSiteDigest } from "../experiments/superagent-p0/p5-radar/site-digest.mjs";
@@ -73,6 +73,58 @@ test("radar capture source freezes real stored content and is reused without ref
   assert.equal(second.sourcePath, first.sourcePath);
   assert.equal(fetches, 0);
   assert.match(await fs.readFile(first.sourcePath, "utf8"), /真实正文/u);
+});
+
+test("legacy queued radar events recover only the exact frozen URL and hash", async (t) => {
+  const home = await fixture(t);
+  const directory = path.join(home, "capture-sources");
+  await fs.mkdir(directory, { recursive: true });
+  const sourcePath = path.join(directory, "radar-42.md");
+  const sourceUrl = "https://example.com/frozen";
+  const content = `Source-URL: ${sourceUrl}\nSource-Material: verified-public-radar-snapshot\n\n冻结公开正文\n`;
+  await fs.writeFile(sourcePath, content);
+  await fs.writeFile(path.join(directory, "radar-43.md"), "Source-URL: https://example.com/other\n\n其他正文\n");
+  const sourceSha256 = sha256(content);
+
+  assert.deepEqual(await findFrozenRadarCaptureSource({ home, sourceUrl, sourceSha256 }), {
+    sourcePath, sourceUrl, sourceMaterial: "verified-public-radar-snapshot",
+  });
+  assert.equal(await findFrozenRadarCaptureSource({ home, sourceUrl, sourceSha256: sha256("wrong") }), null);
+  assert.equal(await findFrozenRadarCaptureSource({ home, sourceUrl: "https://example.com/missing", sourceSha256 }), null);
+});
+
+test("queued source resolution keeps new paths, recovers legacy radar, and never substitutes the default", async (t) => {
+  const home = await fixture(t);
+  const directory = path.join(home, "capture-sources");
+  await fs.mkdir(directory, { recursive: true });
+  const sourcePath = path.join(directory, "radar-42.md");
+  const sourceUrl = "https://example.com/frozen";
+  const content = `Source-URL: ${sourceUrl}\nSource-Material: verified-public-radar-snapshot\n\n冻结公开正文\n`;
+  await fs.writeFile(sourcePath, content);
+  const sourceSha256 = sha256(content);
+  const defaultSource = {
+    sourcePath: path.join(home, "default.md"),
+    sourceUrl: "https://example.com/default",
+    sourceMaterial: "verified-public-browser-snapshot",
+    sourceSha256: sha256("default"),
+  };
+  const queued = { sourcePath, sourceUrl, sourceSha256, sourceMaterial: "verified-public-radar-snapshot" };
+  assert.deepEqual(await resolveQueuedCaptureSource({ queued, defaultSource, radarHome: home }), {
+    sourcePath, sourceUrl, sourceMaterial: "verified-public-radar-snapshot",
+  });
+  assert.deepEqual(await resolveQueuedCaptureSource({ queued: { ...queued, sourcePath: null }, defaultSource, radarHome: home }), {
+    sourcePath, sourceUrl, sourceMaterial: "verified-public-radar-snapshot",
+  });
+  assert.deepEqual(await resolveQueuedCaptureSource({ queued: {
+    sourcePath: null, sourceUrl: defaultSource.sourceUrl,
+    sourceSha256: defaultSource.sourceSha256, sourceMaterial: defaultSource.sourceMaterial,
+  }, defaultSource, radarHome: home }), defaultSource);
+  await assert.rejects(() => resolveQueuedCaptureSource({
+    queued: { ...queued, sourcePath: null, sourceSha256: sha256("missing") }, defaultSource, radarHome: home,
+  }), /冻结来源/u);
+  await assert.rejects(() => resolveQueuedCaptureSource({
+    queued: { ...queued, sourcePath: null, sourceMaterial: "unknown" }, defaultSource, radarHome: home,
+  }), /冻结来源/u);
 });
 
 test("dynamic radar source uses the native Task and Result Lane with item idempotency", async (t) => {

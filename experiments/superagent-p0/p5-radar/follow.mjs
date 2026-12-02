@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -101,4 +102,39 @@ export async function prepareRadarCaptureSource({ home, itemId, proxy = "", fetc
   await fs.mkdir(directory, { recursive: true });
   await fs.writeFile(sourcePath, snapshot, { encoding: "utf8", mode: 0o600, flag: "wx" });
   return { sourcePath, sourceUrl: item.url, sourceMaterial: RADAR_SOURCE_MATERIAL };
+}
+
+/** Recover a legacy queued event only when both its URL and exact frozen bytes still match. */
+export async function findFrozenRadarCaptureSource({ home, sourceUrl, sourceSha256 }) {
+  const directory = path.join(home, "capture-sources");
+  let names;
+  try { names = await fs.readdir(directory); }
+  catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  const matches = [];
+  for (const name of names.filter((value) => /^radar-.*\.md$/u.test(value))) {
+    const sourcePath = path.join(directory, name);
+    const bytes = await fs.readFile(sourcePath);
+    if (createHash("sha256").update(bytes).digest("hex") !== sourceSha256) continue;
+    const match = /^Source-URL: (https?:\/\/\S+)$/mu.exec(bytes.toString("utf8"));
+    if (match?.[1] === sourceUrl) matches.push({ sourcePath, sourceUrl, sourceMaterial: RADAR_SOURCE_MATERIAL });
+  }
+  if (matches.length > 1) throw new Error("同一来源哈希匹配多个雷达冻结快照，停止自动恢复");
+  return matches[0] ?? null;
+}
+
+export async function resolveQueuedCaptureSource({ queued, defaultSource, radarHome }) {
+  if (queued.sourcePath) {
+    return { sourcePath: queued.sourcePath, sourceUrl: queued.sourceUrl, sourceMaterial: queued.sourceMaterial };
+  }
+  if (queued.sourceUrl === defaultSource.sourceUrl &&
+      queued.sourceSha256 === defaultSource.sourceSha256 &&
+      queued.sourceMaterial === defaultSource.sourceMaterial) return defaultSource;
+  if (queued.sourceMaterial === RADAR_SOURCE_MATERIAL) {
+    const recovered = await findFrozenRadarCaptureSource({ home: radarHome, sourceUrl: queued.sourceUrl, sourceSha256: queued.sourceSha256 });
+    if (recovered) return recovered;
+  }
+  throw new Error("queued 事件找不到 URL 与 SHA-256 完全一致的冻结来源，停止续接且不使用默认文章");
 }
