@@ -99,7 +99,8 @@ export function sourceStatusLabel(summary) {
  * Provider-neutral document AST. The Host maps these blocks to Feishu docx;
  * the plugin never needs to know Feishu block types or credentials.
  */
-export function buildDocumentAst({ date, entries, totalItems = entries.length, unfiltered = true }) {
+export function buildDocumentAst({ date, entries, totalItems = entries.length, unfiltered = true, edition = "daily" }) {
+  const weekly = edition === "weekly";
   const items = entries.map((entry, index) => ({
     index: index + 1,
     itemId: entry.item.item_id,
@@ -131,12 +132,18 @@ export function buildDocumentAst({ date, entries, totalItems = entries.length, u
   const groupLabels = {
     preferred: "为你优先",
     explore: "圈外探索",
+    spotlight: "开源 / 视频精选",
     rest: "其余条目",
   };
-  const blocks = [
-    { type: "paragraph", text: `日期：${date} · 本次展示 ${items.length} 条（库中共 ${totalItems} 条）${unfiltered ? "；不按画像过滤，未展示条目仍保留" : ""}` },
-    { type: "paragraph", text: "每篇列出中文标题、来源、发布时间和中文摘要。回复「跟进 日期 编号」创建真实收录 Task，或「忽略 日期 编号」调整偏好。" },
-  ];
+  const blocks = weekly
+    ? [
+      { type: "paragraph", text: `本周精选：${date} · 共 ${items.length} 条（近 7 天候选库 ${totalItems} 条）。每日静默更新，每周一精选，无需补读。` },
+      { type: "paragraph", text: "每篇列出中文标题、来源、发布时间和中文摘要。回复「跟进 日期 编号」创建真实收录 Task，或「忽略 日期 编号」调整偏好。" },
+    ]
+    : [
+      { type: "paragraph", text: `日期：${date} · 本次展示 ${items.length} 条（库中共 ${totalItems} 条）${unfiltered ? "；不按画像过滤" : ""}` },
+      { type: "paragraph", text: "每篇列出中文标题、来源、发布时间和中文摘要。每日静默更新，每周一精选 8 条，无需补读。回复「跟进 日期 编号」创建真实收录 Task，或「忽略 日期 编号」调整偏好。" },
+    ];
   let currentGroup = null;
   entries.forEach((entry, index) => {
     const item = entry.item;
@@ -180,13 +187,16 @@ export function buildDocumentAst({ date, entries, totalItems = entries.length, u
     if (index < entries.length - 1) blocks.push({ type: "divider" });
   });
   return {
-    title: `P5 信息雷达 · ${date}`,
+    title: weekly ? `P5 信息雷达 · 本周精选 · ${date}` : `P5 信息雷达 · ${date}`,
     date,
+    edition: weekly ? "weekly" : "daily",
     unfiltered,
     items,
     details,
     totalItems,
     blocks,
-    shortMessage: `今日 P5 信息雷达已整理：共 ${items.length} 条。回复「跟进 ${date} N」创建真实收录任务，或「忽略 ${date} N」调整偏好。`,
+    shortMessage: weekly
+      ? `本周 P5 信息雷达精选已整理：共 ${items.length} 条。每日静默更新，每周一精选，无需补读。回复「跟进 ${date} N」创建真实收录任务，或「忽略 ${date} N」调整偏好。`
+      : `今日 P5 信息雷达已整理：共 ${items.length} 条。回复「跟进 ${date} N」创建真实收录任务，或「忽略 ${date} N」调整偏好。`,
   };
 }

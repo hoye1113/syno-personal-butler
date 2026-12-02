@@ -9,6 +9,8 @@ export async function publishRadarSiteDigest({ home, publicOrigin, ast }) {
     !Number.isSafeInteger(Number(item?.itemId)) || Number(item.itemId) <= 0 || Number(item.index) !== index + 1)) {
     throw new Error("日报详情的条目 ID 或连续编号无效，拒绝发布");
   }
+  const edition = ast.edition === "weekly" ? "weekly" : "daily";
+  const weekly = edition === "weekly";
   const store = createRadarSiteStore({ home, publicOrigin });
   await store.publish(ast);
   // 网站详情是唯一编号事实源；冗余的 ast.items 不参与网站与跟进映射。
@@ -23,6 +25,7 @@ export async function publishRadarSiteDigest({ home, publicOrigin, ast }) {
   const link = store.url(ast.date);
   const manifest = {
     date: ast.date,
+    edition,
     link,
     nodeToken: null,
     docId: null,
@@ -34,13 +37,14 @@ export async function publishRadarSiteDigest({ home, publicOrigin, ast }) {
     createdAt: new Date().toISOString(),
   };
   await fs.writeFile(path.join(home, `daily-doc-${ast.date}.json`), JSON.stringify(manifest, null, 2), { encoding: "utf8", mode: 0o600 });
-  await fs.writeFile(path.join(home, `digest-${ast.date}.json`), JSON.stringify({ date: ast.date, items }, null, 2), { encoding: "utf8", mode: 0o600 });
-  const headline = items.length === 0
-    ? "今日 P5 信息雷达：没有新增条目，历史未读仍可继续阅读。"
-    : `今日 P5 信息雷达：${ast.date}，新增 ${items.length} 条。`;
+  await fs.writeFile(path.join(home, `digest-${ast.date}.json`), JSON.stringify({ date: ast.date, edition, items }, null, 2), { encoding: "utf8", mode: 0o600 });
+  const headline = weekly
+    ? items.length === 0 ? "本周 P5 信息雷达精选：暂无新增条目。" : `本周 P5 信息雷达精选：${ast.date}，共 ${items.length} 条。`
+    : items.length === 0 ? "今日 P5 信息雷达：今天没有新增条目。" : `今日 P5 信息雷达：${ast.date}，新增 ${items.length} 条。`;
+  const cadence = weekly ? "每日静默采集，每周一精选，无需补读。" : "每日静默更新，每周一精选，无需补读。";
   return {
     link,
     manifest,
-    message: `${headline}\n${link}\n展示过的条目不再进入明日新增；需要收录请复制网站中的「跟进 日期 编号」命令。`,
+    message: `${headline}\n${link}\n${cadence}\n需要收录请复制网站中的「跟进 日期 编号」命令。`,
   };
 }

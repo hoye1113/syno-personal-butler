@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const state = { view: "today", date: "", q: "", items: [], current: null, days: [], growth: null, polymarket: null, loading: 0 };
-const labels = { today: "今日雷达", all: "历史雷达", unread: "全部未读", read: "已阅归档", followed: "跟进记录", ignored: "已忽略", github: "GitHub 增长", skill: "Skill 增长", polymarket: "Polymarket 观察" };
-const newsDeck = "只呈现今天第一次遇见的内容。读过的留在历史，不再打扰明天。";
+const labels = { today: "今日雷达", all: "历史雷达", read: "已阅归档", followed: "跟进记录", ignored: "已忽略", github: "GitHub 增长", skill: "Skill 增长", polymarket: "Polymarket 观察" };
+const newsDeck = "每日静默更新，每周一精选 8 条。无需补读。";
 const number = new Intl.NumberFormat("zh-CN");
 const compactNumber = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 });
 const isGrowthView = () => ["github", "skill"].includes(state.view);
@@ -640,6 +640,8 @@ async function init() {
   try { document.documentElement.dataset.theme = localStorage.getItem("p5-radar-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"); } catch { /* system theme remains usable */ }
   const url = new URL(location.href);
   state.view = url.searchParams.get("view") || "today";
+  // Older bookmarks may still say unread; keep them working without advertising the view.
+  if (state.view === "unread") state.view = "all";
   state.date = url.searchParams.get("date") || "";
   state.q = url.searchParams.get("q") || "";
   $("search-input").value = state.q;

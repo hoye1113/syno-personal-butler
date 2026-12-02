@@ -17,9 +17,12 @@ function timeParts(date, timeZone = CHINA_TZ) {
     hour12: false,
   }).formatToParts(date);
   const get = (type) => parts.find((part) => part.type === type)?.value ?? "";
+  const calendarDate = `${get("year")}-${get("month")}-${get("day")}`;
   return {
-    date: `${get("year")}-${get("month")}-${get("day")}`,
+    date: calendarDate,
     minutes: Number(get("hour")) * 60 + Number(get("minute")),
+    // 0 = Sunday, 1 = Monday, ... 6 = Saturday for the China calendar date.
+    weekday: new Date(`${calendarDate}T00:00:00Z`).getUTCDay(),
   };
 }
 
@@ -83,8 +86,10 @@ export function createP5HostRunner({
 }
 
 /**
- * Host-owned daily scheduler. Collection at 09:30 and digest at 10:00 China time,
- * with durable same-day idempotency and bounded retry state.
+ * Host-owned scheduler. Collection at 09:30 China time every day; the daily
+ * website snapshot stays silent at 10:00, and only Monday's 10:00 weekly
+ * selection is delivered to Feishu. All generation retries are bounded and
+ * same-day idempotent.
  */
 export function createP5Scheduler({
   runner,
@@ -95,6 +100,10 @@ export function createP5Scheduler({
   timeZone = CHINA_TZ,
   collectMinute = 9 * 60 + 30,
   digestMinute = 10 * 60,
+  weeklyWeekday = 1,
+  dailyMaxItems = 8,
+  weeklyWindowDays = 7,
+  weeklyMaxItems = 8,
   tickMs = 60_000,
   logger = () => {},
   setTimeoutImpl = setTimeout,
@@ -118,7 +127,7 @@ export function createP5Scheduler({
   async function doTick() {
     if (stopped) return { skipped: "stopped" };
     const timestamp = now();
-    const { date, minutes } = timeParts(timestamp, timeZone);
+    const { date, minutes, weekday } = timeParts(timestamp, timeZone);
     const state = await readState(stateFile);
 
     if (minutes >= collectMinute && state.lastCollectDate !== date) {
@@ -173,43 +182,97 @@ export function createP5Scheduler({
       state.lastPolymarketAt = timestamp.toISOString();
     }
 
-    if (minutes >= digestMinute && state.lastDigestDate !== date) {
-      const retryAt = Date.parse(state.digestRetryAt || "");
-      if (Number.isFinite(retryAt) && retryAt > timestamp.getTime()) {
-        log("p5-digest-retry-wait", { retryAt: state.digestRetryAt });
-      } else if (stopped) {
-        return { skipped: "stopped" };
-      } else {
-        try {
-          const text = typeof runner.dailyDoc === "function" ? await runner.dailyDoc() : await runner.digest();
-          const chat = await readChat();
-          if (!chat?.chatId) throw Object.assign(new Error("没有已绑定的 Owner 会话"), { code: "P5_NO_CHAT" });
-          let delivery;
+    if (minutes >= digestMinute) {
+      const isWeeklyDay = weekday === weeklyWeekday;
+      if (isWeeklyDay && state.lastWeeklyDate !== date && state.lastDigestDate !== date) {
+        const retryAt = Date.parse(state.weeklyRetryAt || "");
+        if (Number.isFinite(retryAt) && retryAt > timestamp.getTime()) {
+          log("p5-weekly-retry-wait", { retryAt: state.weeklyRetryAt });
+        } else if (stopped) {
+          return { skipped: "stopped" };
+        } else {
           try {
-            delivery = await send({ chatId: chat.chatId, text });
+            const weeklyRunner = typeof runner.weeklyDoc === "function"
+              ? () => runner.weeklyDoc({ windowDays: weeklyWindowDays, maxItems: weeklyMaxItems })
+              : typeof runner.dailyDoc === "function"
+                ? () => runner.dailyDoc({ maxItems: weeklyMaxItems })
+                : () => runner.digest();
+            const text = String((await weeklyRunner()) ?? "").trim();
+            // The weekly edition is also this day's website snapshot.
+            state.lastDailyDocDate = date;
+            state.lastDailyDocAt = timestamp.toISOString();
+            delete state.dailyDocRetryAt;
+            delete state.lastDailyDocError;
+            if (!text) {
+              state.lastWeeklyDate = date;
+              state.lastWeeklyAt = timestamp.toISOString();
+              state.lastWeeklyDelivery = "empty";
+              delete state.weeklyRetryAt;
+              delete state.lastWeeklyError;
+              delete state.lastDigestError;
+              log("p5-weekly-empty", { date });
+            } else {
+              const chat = await readChat();
+              if (!chat?.chatId) throw Object.assign(new Error("没有已绑定的 Owner 会话"), { code: "P5_NO_CHAT" });
+              let delivery;
+              try {
+                delivery = await send({ chatId: chat.chatId, text });
+              } catch (error) {
+                // The transport may have accepted the message. Persist an explicit unknown outcome and
+                // require reconciliation instead of regenerating and blindly resending the weekly link.
+                state.lastWeeklyDate = date;
+                state.lastWeeklyAt = timestamp.toISOString();
+                state.lastWeeklyDelivery = "unknown";
+                state.lastWeeklyError = String(error?.message || error).slice(0, 500);
+                state.lastDigestDate = date;
+                state.lastDigestAt = timestamp.toISOString();
+                state.lastDigestDelivery = "unknown";
+                state.lastDigestError = state.lastWeeklyError;
+                delete state.weeklyRetryAt;
+                log("p5-weekly-unknown-no-retry", { date, error: state.lastWeeklyError });
+                await writeState(stateFile, state);
+                return state;
+              }
+              if (delivery?.delivered !== true) throw new Error(delivery?.reason || "飞书未确认送达");
+              state.lastWeeklyDate = date;
+              state.lastWeeklyAt = timestamp.toISOString();
+              state.lastWeeklyDelivery = "accepted";
+              state.lastDigestDate = date;
+              state.lastDigestAt = timestamp.toISOString();
+              state.lastDigestDelivery = "accepted";
+              delete state.weeklyRetryAt;
+              delete state.lastWeeklyError;
+              delete state.lastDigestError;
+              log("p5-weekly-sent", { date, chars: text.length });
+            }
           } catch (error) {
-            // The transport may have accepted the message. Persist an explicit unknown outcome and
-            // require reconciliation instead of regenerating and blindly resending the daily link.
-            state.lastDigestDate = date;
+            state.weeklyRetryAt = new Date(timestamp.getTime() + 10 * 60_000).toISOString();
+            state.lastWeeklyError = String(error?.message || error).slice(0, 500);
+            state.lastDigestError = state.lastWeeklyError;
             state.lastDigestAt = timestamp.toISOString();
-            state.lastDigestDelivery = "unknown";
-            state.lastDigestError = String(error?.message || error).slice(0, 500);
-            delete state.digestRetryAt;
-            log("p5-digest-unknown-no-retry", { date, error: state.lastDigestError });
-            await writeState(stateFile, state);
-            return state;
+            log("p5-weekly-failed", { error: state.lastWeeklyError });
           }
-          if (delivery?.delivered !== true) throw new Error(delivery?.reason || "飞书未确认送达");
-          state.lastDigestDelivery = "accepted";
-          state.lastDigestDate = date;
-          state.lastDigestAt = timestamp.toISOString();
-          delete state.digestRetryAt;
-          delete state.lastDigestError;
-          log("p5-digest-sent", { date, chars: text.length });
-        } catch (error) {
-          state.digestRetryAt = new Date(timestamp.getTime() + 10 * 60_000).toISOString();
-          state.lastDigestError = String(error?.message || error).slice(0, 500);
-          log("p5-digest-failed", { error: state.lastDigestError });
+        }
+      } else if (!isWeeklyDay && state.lastDailyDocDate !== date) {
+        const retryAt = Date.parse(state.dailyDocRetryAt || "");
+        if (Number.isFinite(retryAt) && retryAt > timestamp.getTime()) {
+          log("p5-daily-doc-retry-wait", { retryAt: state.dailyDocRetryAt });
+        } else if (stopped) {
+          return { skipped: "stopped" };
+        } else {
+          try {
+            if (typeof runner.dailyDoc === "function") await runner.dailyDoc({ maxItems: dailyMaxItems });
+            else await runner.digest();
+            state.lastDailyDocDate = date;
+            state.lastDailyDocAt = timestamp.toISOString();
+            delete state.dailyDocRetryAt;
+            delete state.lastDailyDocError;
+            log("p5-daily-doc-silent", { date });
+          } catch (error) {
+            state.dailyDocRetryAt = new Date(timestamp.getTime() + 10 * 60_000).toISOString();
+            state.lastDailyDocError = String(error?.message || error).slice(0, 500);
+            log("p5-daily-doc-failed", { error: state.lastDailyDocError });
+          }
         }
       }
     }

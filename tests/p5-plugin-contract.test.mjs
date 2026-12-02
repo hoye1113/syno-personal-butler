@@ -98,3 +98,20 @@ test("P5 document AST has no Feishu-specific block types and includes publish ti
   assert.ok(feishuBlocks.some((block) => block.block_type === 2 && block.text.elements[0].text_run.content.includes("发布：")));
   assert.ok(feishuBlocks.some((block) => block.block_type === 12));
 });
+
+test("P5 site navigation advertises silent daily updates and weekly picks, not unread debt", async () => {
+  const [html, app] = await Promise.all([
+    fs.readFile(path.resolve("experiments/superagent-p0/p5-radar/site/index.html"), "utf8"),
+    fs.readFile(path.resolve("experiments/superagent-p0/p5-radar/site/app.js"), "utf8"),
+  ]);
+  const combined = `${html}\n${app}`;
+  assert.doesNotMatch(combined, /data-view="unread"/u);
+  assert.doesNotMatch(combined, /全部未读/u);
+  assert.doesNotMatch(combined, /历史未读/u);
+  assert.doesNotMatch(combined, /仍待阅读/u);
+  assert.match(combined, /每周一精选/u);
+  assert.match(combined, /无需补读/u);
+  assert.match(html, /data-view="read"/u);
+  assert.match(html, /data-view="followed"/u);
+  assert.match(html, /data-view="ignored"/u);
+});

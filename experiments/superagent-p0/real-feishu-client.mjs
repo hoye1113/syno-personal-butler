@@ -11,6 +11,7 @@ import { RADAR_HELP } from "./p5-radar/command.mjs";
 import { createP5HostRunner, createP5Scheduler } from "./p5-radar/host.mjs";
 import { publishRadarSiteDigest } from "./p5-radar/site-digest.mjs";
 import { createRadarSiteStore } from "./p5-radar/site-store.mjs";
+import { buildWeeklyDoc } from "./p5-radar/weekly-doc.mjs";
 import { applyRadarFeedback, prepareRadarCaptureSource, recoverableRadarFollows, resolveRadarCandidates, resolveRadarMarkedFollows } from "./p5-radar/follow.mjs";
 import { executePluginCommand } from "./plugin-control.mjs";
 import { resolveRealFeishuConfig } from "./real-feishu-config.mjs";
@@ -30,9 +31,18 @@ const p5Runner = createP5HostRunner({
 const p5PluginRegistry = path.join(config.runtimeRoot, "plugins", "p5-radar", "active.json");
 const p5DocStateFile = path.join(p5Home, "feishu-doc.json");
 const p5SettingsFile = path.join(p5Home, "settings.json");
+const p5ConfigFile = path.join(p5Home, "config.json");
 const readP5Settings = async () => {
   try {
     const parsed = JSON.parse(await fs.readFile(p5SettingsFile, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+const readP5RuntimeConfig = async () => {
+  try {
+    const parsed = JSON.parse(await fs.readFile(p5ConfigFile, "utf8"));
     return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
     return {};
@@ -53,10 +63,18 @@ const p5PluginAction = async (action, payload = {}) => {
   if (!result.ok) throw Object.assign(new Error(result.message || `P5 插件 ${action} 失败`), { code: result.code || "P5_PLUGIN_FAILED" });
   return result.data;
 };
-const p5PluginDailyDoc = async () => {
+const localChinaDate = () => new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+}).format(new Date());
+const p5PluginDailyDoc = async ({ maxItems: maxItemsOverride = null } = {}) => {
   const settings = await readP5Settings();
   const configured = Number(settings.maxItems);
-  const maxItems = Number.isSafeInteger(configured) && configured >= 10 && configured <= 200 ? configured : 50;
+  const maxItems = Number.isSafeInteger(maxItemsOverride) && maxItemsOverride > 0
+    ? maxItemsOverride
+    : Number.isSafeInteger(configured) && configured >= 10 && configured <= 200 ? configured : 50;
   const ast = await p5PluginAction("renderDailyDoc", { windowDays: 7, maxItems });
   const siteOrigin = String(process.env.P5_RADAR_SITE_ORIGIN || "").trim();
   if (siteOrigin) {
@@ -96,14 +114,33 @@ const p5PluginDailyDoc = async () => {
   }
   return `今日 P5 信息雷达已整理：${doc.link}\n${ast.shortMessage}`;
 };
-const p5DailyDoc = async () => {
+const p5DailyDoc = async (options = {}) => {
   try {
-    return await p5PluginDailyDoc();
+    return await p5PluginDailyDoc(options);
   } catch (error) {
     console.log(JSON.stringify({ event: "p5-plugin-daily-doc-fallback", error: String(error?.message || error).slice(0, 300) }));
-    if (String(process.env.P5_RADAR_SITE_ORIGIN || "").trim()) throw error;
+    // The scheduled silent snapshot is capped at 8; only the manually requested
+    // daily command may fall back to the older uncapped CLI path.
+    if (String(process.env.P5_RADAR_SITE_ORIGIN || "").trim() || Number.isSafeInteger(options.maxItems)) throw error;
     return p5Runner.dailyDoc();
   }
+};
+const p5WeeklyDoc = async ({ windowDays = 7, maxItems = 8 } = {}) => {
+  const publicOrigin = String(process.env.P5_RADAR_SITE_ORIGIN || "").trim();
+  if (!publicOrigin) throw new Error("周报需要配置 P5_RADAR_SITE_ORIGIN");
+  const runtimeConfig = await readP5RuntimeConfig();
+  const bundledYtDlp = path.join(p5Home, "bin", "yt-dlp");
+  const result = await buildWeeklyDoc({
+    home: p5Home,
+    date: localChinaDate(),
+    publicOrigin,
+    windowDays,
+    maxItems,
+    proxy: String(process.env.P5_PROXY || runtimeConfig.proxy || ""),
+    ytDlp: process.env.P5_YTDLP || (existsSync(bundledYtDlp) ? bundledYtDlp : undefined),
+    log: (event, detail = {}) => console.log(JSON.stringify({ event, ...detail })),
+  });
+  return result.message;
 };
 const p5DailyCollect = async () => {
   try {
@@ -1992,7 +2029,7 @@ const adapter = new FeishuChannelAdapter({
 });
 
 const p5Scheduler = createP5Scheduler({
-  runner: { ...p5Runner, collect: p5DailyCollect, dailyDoc: p5DailyDoc },
+  runner: { ...p5Runner, collect: p5DailyCollect, dailyDoc: p5DailyDoc, weeklyDoc: p5WeeklyDoc },
   send: (payload) => adapter.send(payload),
   readChat,
   stateFile: path.join(config.runtimeRoot, "p5-scheduler.json"),

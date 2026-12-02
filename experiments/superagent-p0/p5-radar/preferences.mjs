@@ -176,6 +176,80 @@ function latestMs(item) {
   return Date.parse(item.published_at || item.fetched_at || "") || 0;
 }
 
+const SPOTLIGHT_HOSTS = new Set(["github.com", "www.github.com", "gitlab.com", "www.gitlab.com", "codeberg.org", "www.codeberg.org"]);
+
+/** Public, dependency-free signal for the weekly spotlight slot. */
+export function isSpotlightItem(item) {
+  if (item?.kind === "video") return true;
+  try {
+    return SPOTLIGHT_HOSTS.has(new URL(String(item?.url || "")).hostname.toLocaleLowerCase("en-US"));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Weekly composition: five preference-ranked picks, two source-diverse
+ * explorations, and at most one open-source/video spotlight. Candidate
+ * shortages simply return fewer entries; nothing is synthesized.
+ */
+export function rankWeeklyEntries(entries, preferences, {
+  maxItems = 8,
+  preferredLimit = 5,
+  exploreLimit = 2,
+  spotlightLimit = 1,
+} = {}) {
+  const cap = Number.isFinite(Number(maxItems)) ? Math.max(0, Math.floor(Number(maxItems))) : 8;
+  if (!cap) return [];
+  // Reuse the existing scoring/order instead of copying the ranking rules.
+  const ordered = rankEntries(entries, preferences, {
+    maxItems: entries.length,
+    preferredLimit: entries.length,
+    exploreRatio: 0,
+  });
+  const id = (entry) => Number(entry.item.item_id);
+  const used = new Set();
+  const selected = [];
+  const select = (entry, group, groupReason) => {
+    if (!entry || used.has(id(entry)) || selected.length >= cap) return false;
+    used.add(id(entry));
+    selected.push({ ...entry, group, groupReason });
+    return true;
+  };
+
+  const spotlights = ordered.filter((entry) => isSpotlightItem(entry.item)).slice(0, Math.max(0, spotlightLimit));
+  const spotlightIds = new Set(spotlights.map(id));
+  const preferred = ordered
+    .filter((entry) => !spotlightIds.has(id(entry)))
+    .slice(0, Math.max(0, Math.min(preferredLimit, cap)));
+  for (const entry of preferred) select(entry, "preferred", "偏好优先：按既有评分、主题和来源权重排序");
+
+  const selectedSources = new Set(preferred.map((entry) => entry.item.source_id || "unknown"));
+  const explorePool = ordered.filter((entry) => !used.has(id(entry)) && !spotlightIds.has(id(entry)));
+  const explore = [];
+  for (const entry of explorePool) {
+    if (explore.length >= exploreLimit || selected.length >= cap) break;
+    const source = entry.item.source_id || "unknown";
+    if (!selectedSources.has(source)) {
+      explore.push(entry);
+      selectedSources.add(source);
+    }
+  }
+  for (const entry of explorePool) {
+    if (explore.length >= exploreLimit || selected.length >= cap) break;
+    if (!explore.includes(entry)) explore.push(entry);
+  }
+  for (const entry of explore) select(entry, "explore", "圈外探索：非偏好优先、来源多样、配额保留");
+
+  for (const entry of spotlights) select(entry, "spotlight", "开源 / 视频精选：按公开类型与原文域名选取最高优先级候选");
+
+  for (const entry of explorePool) {
+    if (selected.length >= cap) break;
+    select(entry, "rest", "候补：优先与探索配额不足时用普通候选补足");
+  }
+  return selected;
+}
+
 /**
  * All entries stay in the document. Preferred rises to the top; a bounded
  * exploration block prevents a pure filter bubble; the rest remains visible.

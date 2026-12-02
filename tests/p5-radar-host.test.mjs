@@ -129,13 +129,13 @@ test("P5 Host runner invokes growth CLI with the same explicit isolated home", a
   assert.equal(calls[1].options.env.P5_RADAR_HOME, "/isolated/p5-home");
 });
 
-test("P5 growth failure is recorded once and never blocks the daily digest", async (t) => {
+test("P5 growth failure is recorded once and never blocks the weekly digest", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "p5-host-growth-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const calls = [];
   const deliveries = [];
   const events = [];
-  let current = new Date("2026-11-21T09:30:00+08:00");
+  let current = new Date("2026-11-23T09:30:00+08:00");
   const scheduler = createP5Scheduler({
     runner: {
       async collect() { calls.push("collect"); },
@@ -151,17 +151,17 @@ test("P5 growth failure is recorded once and never blocks the daily digest", asy
   const failed = await scheduler.tick();
   assert.equal(failed.lastGrowthStatus, "failed");
   assert.match(failed.lastGrowthError, /skill upstream/u);
-  current = new Date("2026-11-21T09:45:00+08:00");
+  current = new Date("2026-11-23T09:45:00+08:00");
   await scheduler.tick();
   assert.deepEqual(calls, ["collect", "growth"], "不在每次 tick 重试同一来源");
-  current = new Date("2026-11-21T10:00:00+08:00");
+  current = new Date("2026-11-23T10:00:00+08:00");
   const sent = await scheduler.tick();
   assert.equal(sent.lastGrowthStatus, "failed");
   assert.equal(sent.lastDigestDelivery, "accepted");
   assert.equal(deliveries.length, 1);
   assert.deepEqual(calls, ["collect", "growth", "digest"]);
   assert.ok(events.includes("p5-growth-failed"));
-  assert.ok(events.includes("p5-digest-sent"));
+  assert.ok(events.includes("p5-weekly-sent"));
   scheduler.stop();
 });
 
@@ -170,7 +170,7 @@ test("P5 Polymarket failure is isolated from collection and daily delivery", asy
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const calls = [];
   const deliveries = [];
-  let current = new Date("2026-11-26T09:30:00+08:00");
+  let current = new Date("2026-11-30T09:30:00+08:00");
   const scheduler = createP5Scheduler({
     runner: {
       async collect() { calls.push("collect"); },
@@ -185,10 +185,10 @@ test("P5 Polymarket failure is isolated from collection and daily delivery", asy
   const failed = await scheduler.tick();
   assert.equal(failed.lastPolymarketStatus, "failed");
   assert.match(failed.lastPolymarketError, /gamma unavailable/u);
-  current = new Date("2026-11-26T09:45:00+08:00");
+  current = new Date("2026-11-30T09:45:00+08:00");
   await scheduler.tick();
   assert.deepEqual(calls, ["collect", "polymarket"]);
-  current = new Date("2026-11-26T10:00:00+08:00");
+  current = new Date("2026-11-30T10:00:00+08:00");
   const sent = await scheduler.tick();
   assert.equal(sent.lastDigestDelivery, "accepted");
   assert.equal(deliveries.length, 1);
@@ -196,12 +196,12 @@ test("P5 Polymarket failure is isolated from collection and daily delivery", asy
   scheduler.stop();
 });
 
-test("P5 scheduler collects at 09:30, sends digest at 10:00, and is same-day idempotent", async (t) => {
+test("P5 scheduler collects at 09:30, sends the Monday digest at 10:00, and is same-day idempotent", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "p5-host-scheduler-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const calls = [];
   const deliveries = [];
-  let current = new Date("2026-11-21T09:29:00+08:00");
+  let current = new Date("2026-11-23T09:29:00+08:00");
   const runner = {
     async collect() { calls.push("collect"); },
     async digest() { calls.push("digest"); return "# P5 日报\n\n1. Test"; },
@@ -217,10 +217,10 @@ test("P5 scheduler collects at 09:30, sends digest at 10:00, and is same-day ide
   });
   await scheduler.tick();
   assert.deepEqual(calls, []);
-  current = new Date("2026-11-21T09:30:00+08:00");
+  current = new Date("2026-11-23T09:30:00+08:00");
   await scheduler.tick();
   assert.deepEqual(calls, ["collect"]);
-  current = new Date("2026-11-21T10:00:00+08:00");
+  current = new Date("2026-11-23T10:00:00+08:00");
   await scheduler.tick();
   assert.deepEqual(calls, ["collect", "digest"]);
   assert.equal(deliveries.length, 1);
@@ -228,21 +228,22 @@ test("P5 scheduler collects at 09:30, sends digest at 10:00, and is same-day ide
   assert.match(deliveries[0].text, /P5 日报/);
   await scheduler.tick();
   assert.equal(deliveries.length, 1);
-  current = new Date("2026-11-22T09:30:00+08:00");
+  current = new Date("2026-11-24T09:30:00+08:00");
   await scheduler.tick();
   assert.deepEqual(calls, ["collect", "digest", "collect"]);
   scheduler.stop();
 });
 
-test("P5 scheduler sends the short daily-doc link instead of the full digest when available", async (t) => {
+test("P5 scheduler sends the short weekly link instead of the full digest when available", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "p5-host-doc-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const deliveries = [];
-  const current = new Date("2026-11-21T10:00:00+08:00");
+  const current = new Date("2026-11-23T10:00:00+08:00");
   const scheduler = createP5Scheduler({
     runner: {
       async collect() {},
-      async dailyDoc() { return "今日 P5 信息雷达：https://example.com/wiki/doc"; },
+      async weeklyDoc() { return "本周 P5 信息雷达精选：https://example.com/wiki/doc"; },
+      async dailyDoc() { throw new Error("daily snapshot must not replace the weekly runner"); },
       async digest() { throw new Error("full digest must not be used"); },
       async mark() {},
       async status() { return "status"; },
@@ -261,14 +262,15 @@ test("P5 scheduler sends the short daily-doc link instead of the full digest whe
 test("P5 scheduler records transport unknown and never blindly resends that day's link", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "p5-host-unknown-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  let current = new Date("2026-11-21T10:00:00+08:00");
+  let current = new Date("2026-11-23T10:00:00+08:00");
   let generated = 0;
   let sends = 0;
   const events = [];
   const scheduler = createP5Scheduler({
     runner: {
       async collect() {},
-      async dailyDoc() { generated += 1; return "今日雷达：https://radar.example.com"; },
+      async weeklyDoc() { generated += 1; return "本周精选：https://radar.example.com"; },
+      async dailyDoc() { throw new Error("not used on weekly day"); },
       async digest() { throw new Error("not used"); },
       async mark() {}, async status() { return "status"; },
     },
@@ -280,13 +282,14 @@ test("P5 scheduler records transport unknown and never blindly resends that day'
   });
   const first = await scheduler.tick();
   assert.equal(first.lastDigestDelivery, "unknown");
-  assert.equal(first.lastDigestDate, "2026-11-21");
-  current = new Date("2026-11-21T10:11:00+08:00");
+  assert.equal(first.lastWeeklyDelivery, "unknown");
+  assert.equal(first.lastDigestDate, "2026-11-23");
+  current = new Date("2026-11-23T10:11:00+08:00");
   await scheduler.tick();
   assert.equal(generated, 1);
   assert.equal(sends, 1);
-  assert.ok(events.includes("p5-digest-unknown-no-retry"));
-  assert.ok(!events.includes("p5-digest-sent"));
+  assert.ok(events.includes("p5-weekly-unknown-no-retry"));
+  assert.ok(!events.includes("p5-weekly-sent"));
   scheduler.stop();
 });
 
@@ -294,7 +297,7 @@ test("P5 scheduler waits for a bound chat and retries after a failed send", asyn
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "p5-host-retry-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   let chat = null;
-  let current = new Date("2026-11-21T10:00:00+08:00");
+  let current = new Date("2026-11-23T10:00:00+08:00");
   let sends = 0;
   const scheduler = createP5Scheduler({
     runner: {
@@ -313,8 +316,128 @@ test("P5 scheduler waits for a bound chat and retries after a failed send", asyn
   chat = { chatId: "oc_owner" };
   await scheduler.tick();
   assert.equal(sends, 0, "failed/no-chat attempt sets a retry window");
-  current = new Date("2026-11-21T10:11:00+08:00");
+  current = new Date("2026-11-23T10:11:00+08:00");
   await scheduler.tick();
   assert.equal(sends, 1);
+  scheduler.stop();
+});
+
+test("P5 scheduler generates a silent daily snapshot on non-Mondays, never sends, and retries only after the window", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "p5-host-silent-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const calls = [];
+  const deliveries = [];
+  const events = [];
+  let current = new Date("2026-11-21T09:29:00+08:00");
+  let attempts = 0;
+  const scheduler = createP5Scheduler({
+    runner: {
+      async collect() { calls.push("collect"); },
+      async dailyDoc(options) {
+        attempts += 1;
+        calls.push({ name: "daily", options });
+        if (attempts === 1) throw new Error("model unavailable");
+        return "每日快照已更新：https://radar.example.com";
+      },
+      async weeklyDoc() { calls.push("weekly"); return "must not send"; },
+    },
+    send: async (payload) => { deliveries.push(payload); return { delivered: true }; },
+    readChat: async () => ({ chatId: "oc_owner" }),
+    stateFile: path.join(root, "p5-scheduler.json"),
+    now: () => current,
+    logger: (event) => events.push(event),
+  });
+  await scheduler.tick();
+  assert.equal(attempts, 0, "nothing happens before the collect window");
+  current = new Date("2026-11-21T09:30:00+08:00");
+  await scheduler.tick();
+  current = new Date("2026-11-21T10:00:00+08:00");
+  const failed = await scheduler.tick();
+  assert.equal(attempts, 1);
+  assert.equal(deliveries.length, 0, "a non-Monday daily snapshot never sends a Feishu notification");
+  assert.equal(failed.lastDailyDocDate, undefined);
+  assert.ok(failed.dailyDocRetryAt);
+  assert.match(failed.lastDailyDocError, /model unavailable/u);
+  assert.ok(events.includes("p5-daily-doc-failed"));
+  current = new Date("2026-11-21T10:05:00+08:00");
+  await scheduler.tick();
+  assert.equal(attempts, 1, "generation failure waits out the retry window");
+  current = new Date("2026-11-21T10:11:00+08:00");
+  const recovered = await scheduler.tick();
+  assert.equal(attempts, 2);
+  assert.equal(recovered.lastDailyDocDate, "2026-11-21");
+  assert.equal(recovered.dailyDocRetryAt, undefined);
+  assert.equal(deliveries.length, 0);
+  assert.equal(calls.filter((call) => call?.name === "daily")[0].options.maxItems, 8);
+  assert.ok(events.includes("p5-daily-doc-silent"));
+  current = new Date("2026-11-21T11:00:00+08:00");
+  await scheduler.tick();
+  assert.equal(attempts, 2, "same-day daily snapshots are idempotent");
+  assert.equal(calls.filter((call) => call === "weekly").length, 0);
+  scheduler.stop();
+});
+
+test("P5 scheduler calls only the weekly runner on Monday and sends exactly once", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "p5-host-weekly-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const calls = [];
+  const deliveries = [];
+  let current = new Date("2026-11-23T09:30:00+08:00");
+  const scheduler = createP5Scheduler({
+    runner: {
+      async collect() { calls.push("collect"); },
+      async dailyDoc() { calls.push("daily"); return "daily must not be used"; },
+      async weeklyDoc(options) { calls.push({ name: "weekly", options }); return "本周精选：https://radar.example.com/?date=2026-11-23"; },
+    },
+    send: async (payload) => { deliveries.push(payload); return { delivered: true }; },
+    readChat: async () => ({ chatId: "oc_owner" }),
+    stateFile: path.join(root, "p5-scheduler.json"),
+    now: () => current,
+  });
+  await scheduler.tick();
+  current = new Date("2026-11-23T10:00:00+08:00");
+  const sent = await scheduler.tick();
+  assert.equal(sent.lastWeeklyDelivery, "accepted");
+  assert.equal(sent.lastWeeklyDate, "2026-11-23");
+  assert.equal(sent.lastDailyDocDate, "2026-11-23");
+  assert.equal(deliveries.length, 1);
+  assert.match(deliveries[0].text, /本周精选/u);
+  assert.equal(calls.filter((call) => call === "daily").length, 0, "Monday uses the weekly runner, not the daily one");
+  const weeklyCall = calls.find((call) => call?.name === "weekly");
+  assert.deepEqual(weeklyCall.options, { windowDays: 7, maxItems: 8 });
+  await scheduler.tick();
+  assert.equal(deliveries.length, 1, "a Monday weekly send is same-day idempotent");
+  current = new Date("2026-11-24T10:00:00+08:00");
+  const tuesday = await scheduler.tick();
+  assert.equal(tuesday.lastWeeklyDate, "2026-11-23", "Tuesday never becomes another weekly send");
+  assert.equal(deliveries.length, 1);
+  assert.equal(calls.filter((call) => call === "daily").length, 1, "Tuesday only generates the silent daily snapshot");
+  scheduler.stop();
+});
+
+test("P5 scheduler publishes an empty weekly snapshot without sending an empty notification", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "p5-host-weekly-empty-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const deliveries = [];
+  const events = [];
+  const current = new Date("2026-11-23T10:00:00+08:00");
+  const scheduler = createP5Scheduler({
+    runner: {
+      async collect() {},
+      async dailyDoc() { throw new Error("not used"); },
+      async weeklyDoc() { return ""; },
+    },
+    send: async (payload) => { deliveries.push(payload); return { delivered: true }; },
+    readChat: async () => { throw new Error("empty weekly must not read a chat"); },
+    stateFile: path.join(root, "p5-scheduler.json"),
+    now: () => current,
+    logger: (event) => events.push(event),
+  });
+  const state = await scheduler.tick();
+  assert.equal(deliveries.length, 0);
+  assert.equal(state.lastWeeklyDelivery, "empty");
+  assert.equal(state.lastWeeklyDate, "2026-11-23");
+  assert.equal(state.lastDailyDocDate, "2026-11-23");
+  assert.ok(events.includes("p5-weekly-empty"));
   scheduler.stop();
 });

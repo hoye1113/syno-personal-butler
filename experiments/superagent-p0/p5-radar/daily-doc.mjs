@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { DEFAULT_MODEL, createOpenCodeClient } from "./opencode.mjs";
 import { summarizeArticle, summarizeVideoDoc } from "./article.mjs";
-import { applyRadarReactions, ensurePreferences, loadRadarReactions, rankEntries } from "./preferences.mjs";
+import { applyRadarReactions, ensurePreferences, loadRadarReactions, rankEntries, rankWeeklyEntries } from "./preferences.mjs";
 import { historicalItemIds } from "./exposure.mjs";
 import { translateFeedItems } from "./translate.mjs";
 import { fetchTranscript } from "./youtube.mjs";
@@ -50,12 +50,18 @@ export async function buildDailyDoc({
   log = () => {},
   renderOnly = false,
   docPublisher,
+  includePreviouslyShown = false,
+  selection = "daily",
 } = {}) {
   if (!store) throw new Error("每日文档缺少 store");
   if (!date) throw new Error("每日文档缺少 date");
-  const since = new Date(Date.now() - Number(windowDays) * 86_400_000).toISOString();
+  const weekly = selection === "weekly";
+  // Anchor the window to the document's China date so a delayed render or a
+  // same-week retry selects the same candidate range.
+  const anchor = Date.parse(`${date}T00:00:00+08:00`);
+  const since = new Date((Number.isFinite(anchor) ? anchor : Date.now()) - Number(windowDays) * 86_400_000).toISOString();
   const allItems = store.listItemsForDoc({ since, limit });
-  const shown = await historicalItemIds({ home, date });
+  const shown = includePreviouslyShown || weekly ? new Set() : await historicalItemIds({ home, date });
   const items = allItems.filter((item) => !shown.has(Number(item.item_id)));
   const cached = new Map();
   const pending = [];
@@ -190,11 +196,18 @@ export async function buildDailyDoc({
     }));
     const preferences = await ensurePreferences({ store, home });
     applyRadarReactions({ preferences, reactions: await loadRadarReactions(home), store });
-    const rankedEntries = rankEntries(entries, preferences, { maxItems });
-    const shortMessage = [
-      `今日 P5 信息雷达已整理：新增 ${rankedEntries.length} 条；以前展示过的 ${allItems.length - entries.length} 条不再重复进入今日新增。`,
-      "未读条目仍保留在历史中。回复「跟进 日期 编号」创建真实收录任务，或「忽略 日期 编号」降低相关权重。",
-    ].join("\n");
+    const rankedEntries = weekly
+      ? rankWeeklyEntries(entries, preferences, { maxItems })
+      : rankEntries(entries, preferences, { maxItems });
+    const shortMessage = weekly
+      ? [
+        `本周 P5 信息雷达精选：${rankedEntries.length} 条（从近 ${windowDays} 天候选中重新选择）。`,
+        "每日静默更新，每周一精选 8 条，无需补读。回复「跟进 日期 编号」创建真实收录任务，或「忽略 日期 编号」降低相关权重。",
+      ].join("\n")
+      : [
+        `每日 P5 信息雷达静默更新：本次 ${rankedEntries.length} 条；每日静默采集，每周一精选 8 条，无需补读。`,
+        "回复「跟进 日期 编号」创建真实收录任务，或「忽略 日期 编号」降低相关权重。",
+      ].join("\n");
     if (renderOnly) return { entries: rankedEntries, itemCount: rankedEntries.length, totalItems: entries.length, candidateCount: allItems.length, message: shortMessage };
 
     const { createFeishuDailyDoc } = await import("./feishu-doc.mjs");
