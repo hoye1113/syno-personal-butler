@@ -1,30 +1,30 @@
 # Syno 当前运维手册
 
-> 更新日期：2026-11-27。本文只描述 P3 native Host、Pi／OpenCode Go、P5 与飞书的当前运维方式。DSH、3088／8888、旧 Harness 恢复和 Windows 服务步骤已经不属于当前生产入口。
+> 更新日期：2026-12-02。本文只描述 P3 native Host、Pi／OpenCode Go、P5 与飞书的当前运维方式。DSH、3088／8888、旧 Harness 恢复和 Windows 服务步骤已经不属于当前生产入口。
 
 ## 1. 当前生产基线
 
-2026-11-27 日报编号、插件超时与模块入口契约修复部署后确认的状态如下。2026-11-27 自然调度已完成只读验收，但它早于本次 release，不能代替本次修复的下一次自然调度验收；状态会漂移，操作前必须重新执行只读检查。
+2026-12-02 低负担周报改造部署后确认的状态如下。每日采集继续，非周一仅生成最多 8 条静默网站快照，周一从近 7 天候选选择最多 8 条并发送；首页不再推荐累计未读。后续自然调度仍需单独只读验收，状态会漂移，操作前必须重新执行只读检查。
 
 | 项 | 最后确认值 |
 |---|---|
 | 代码目录 | `/Users/hoye/Documents/workspace/syno-personal-butler-releases/current` |
-| 不可变 release | `/Users/hoye/Documents/workspace/syno-personal-butler-releases/20261127T062949493Z-46c5fbf1dbe1` |
-| 公开分支 / 提交 | `main` / `46c5fbf1dbe1c31fa5a02c694bc64410d3afc41f` |
+| 不可变 release | `/Users/hoye/Documents/workspace/syno-personal-butler-releases/20261202T113719629Z-1031c4440193` |
+| 公开分支 / 提交 | `main` / `1031c44401938bd5c5c7a84bdb9d0def152c4785` |
 | Host 入口 | `/Users/hoye/Documents/workspace/syno-personal-butler-releases/current/experiments/superagent-p0/real-feishu-client.mjs` |
 | launchd 服务 | `com.syno.butler.host` |
 | plist | `/Users/hoye/Library/LaunchAgents/com.syno.butler.host.plist` |
-| Host PID / generation | `95039` / `25` |
+| Host PID / generation | `12389` / `26` |
 | pending / hold | `0 / 0` |
 | 飞书 adapter | `running=true`、`available=true` |
 | active P5 插件 | `2026.11.22.8` |
-| 雷达网站 | `https://radar.hoyework.online`，`com.syno.butler.radar`，PID `17766`，监听 `127.0.0.1:61210` |
+| 雷达网站 | `https://radar.hoyework.online`，`com.syno.butler.radar`，PID `12392`，监听 `127.0.0.1:61210` |
 | Host / 网站共享状态 | `/Users/hoye/Documents/workspace/syno-personal-butler/.local-data/p5-radar-site/state`（`P5_RADAR_STATE_HOME`） |
 | 网站 scheduler 状态 | `/Users/hoye/Documents/workspace/syno-personal-butler/.runtime-p0/p5-scheduler.json`（`P5_RADAR_SCHEDULER_STATE`） |
 | Tunnel | `com.agentconnect.tunnel`，PID `8915`，保留 `console.hoyework.online` 与 `radar.hoyework.online`，本轮未重启 |
 | Cloudflare Web Analytics | `hoyework.online` 已禁用；未删除站点，未修改或放宽 CSP |
 
-本次 prepare 完整 gate 为 795 tests／789 pass／6 skipped／0 fail，仓库 3601 个文件、7 个活动文档、模块入口审计和 `git diff --check` 全部通过；审计报告为 `docs/plans/dead-code-audit-2026-11-27.md`。Host 单实例重启后 PID `95039`、generation `25`，adapter running／available=true，active Task、pending Decision、queued／unknown delivery、handover pending／hold 均为空，reconciliation.blocking=false；phase 为 `startup-takeover`，不仅凭该字段宣称 ready。网站 PID `17766` 与 Tunnel PID `8915` 未重启。
+本次 prepare 完整 gate 为 805 tests／799 pass／6 skipped／0 fail，仓库 3604 个文件、7 个活动文档、模块入口审计和 `git diff --check` 全部通过；真实入口语法与完整 import graph 检查通过。Host 单实例重启后 PID `12389`、generation `26`，adapter running／available=true，active Task、pending Decision、queued／unknown delivery、handover pending／hold 均为空，reconciliation.blocking=false；phase 为 `startup-takeover`，不仅凭该字段宣称 ready。网站已随同一 release 重启为 PID `12392`，本地 `/login` 返回 200；Tunnel PID `8915` 未重启。登录态 UI 与后续自然调度不能用这些启动证据代替。
 
 2026-11-27 自然调度于北京时间 09:30 完成采集、增长榜和 Polymarket，状态均为 `ok`；日报于 10:22 生成，投递为 `accepted`，这不表示用户已读。真实日报 50 条、编号连续，其中 Hacker News Top 30 为 18 条、AI News Radar 为 17 条。已认证 UI 核对了两类来源的详情、证据链接、连续编号和已阅／reaction／收藏操作区，未点击按钮改写生产状态。Polymarket UI 与原始快照均为实际 9 条，“Top 10”是最多 10 条的覆盖范围，不能补写为 10 条；原始响应 SHA-256 为 `40d654c169495269453c1c4630d9a77767633f7e0dcc814292dd7adae0b2c561`。未手动补跑或重发。
 
@@ -129,7 +129,7 @@ node scripts/deploy-production.mjs activate --release <上一步生成的绝对 
 
 回滚代码时，将 `activate --release` 指向上一份完整 release。若需要回退本次迁移前的旧布局，旧 worktree `/Users/hoye/Documents/workspace/syno-personal-butler-prod` 保持 `a2a68bec8`，旧 launchd 配置备份为 `/Users/hoye/Documents/workspace/syno-personal-butler/.local-data/launchd-backups/20261123T141453Z-a82bac5ac/com.syno.butler.host.plist`。回退前必须确认当前消费者退出，恢复后按同一清单验收，不得并行启动两个 Host。
 
-当前 release 是 `/Users/hoye/Documents/workspace/syno-personal-butler-releases/20261127T062949493Z-46c5fbf1dbe1`，上一 release 是 `/Users/hoye/Documents/workspace/syno-personal-butler-releases/20261127T000903054Z-82616b2ad0ba`；plist 备份位于 `/Users/hoye/Documents/workspace/syno-personal-butler/.local-data/launchd-backups/20261126T120747Z-a00088840`。回滚时必须同时核对 `current`、实际进程身份和网站 `P5_RADAR_SCHEDULER_STATE`，不得只切软链便宣称完成。更早的阅读／跟进状态保真步骤见 `/Users/hoye/Documents/workspace/syno-personal-butler-p0-hardening/docs/plans/superagent-p0/P5-FOLLOW-UI-PRODUCTION-HANDOFF.md`。
+当前 release 是 `/Users/hoye/Documents/workspace/syno-personal-butler-releases/20261202T113719629Z-1031c4440193`，上一 release 是 `/Users/hoye/Documents/workspace/syno-personal-butler-releases/20261127T062949493Z-46c5fbf1dbe1`；plist 备份位于 `/Users/hoye/Documents/workspace/syno-personal-butler/.local-data/launchd-backups/20261126T120747Z-a00088840`。回滚时必须同时核对 `current`、实际进程身份和网站 `P5_RADAR_SCHEDULER_STATE`，不得只切软链便宣称完成。更早的阅读／跟进状态保真步骤见 `/Users/hoye/Documents/workspace/syno-personal-butler-p0-hardening/docs/plans/superagent-p0/P5-FOLLOW-UI-PRODUCTION-HANDOFF.md`。
 
 ## 6. 服务生命周期
 

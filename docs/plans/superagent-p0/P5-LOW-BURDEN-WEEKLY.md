@@ -63,4 +63,6 @@ node --test tests/preferences.test.mjs tests/p5-radar-site-server.test.mjs tests
 
 覆盖点：非周一静默且不发送、同日幂等、周一只发送一次、7 天候选不受 exposure 限制、5+2+1 构成、候选不足、无 spotlight、空周报、三份编号一致、旧 `ast.items` 冗余不分裂、delivery unknown 不重发、生成失败重试窗口、UI 静态契约。
 
-未覆盖：未执行完整 gate；未部署、未重启、未访问生产状态或凭据。周报在生产站点上的真实发送需由主 Agent 独立验收。
+主 Agent 独立复跑定向测试为 32/32，偏好与网站回归为 21/21；完整 gate 为 805 tests／799 pass／6 skipped／0 fail，仓库 3604 个文件、7 个活动文档、模块入口审计和 `git diff --check` 全部通过。
+
+2026-12-02 已提交并 fast-forward 推送 `main`：`1031c44401938bd5c5c7a84bdb9d0def152c4785`。不可变 release `/Users/hoye/Documents/workspace/syno-personal-butler-releases/20261202T113719629Z-1031c4440193` 已激活；Host PID `12389`、generation `26`，网站 PID `12392`，Tunnel PID `8915` 未重启。adapter running／available=true，active Task、pending Decision、unknown delivery、handover pending／hold 均为空，reconciliation.blocking=false。登录态 UI 与 2026-12-03 非周一静默、2026-12-07 周一真实周报仍按自然调度只读验收，不以 fixture、启动检查或 `accepted` 冒充用户已读。
