@@ -210,6 +210,14 @@ test("解析不创建目录、不改传入 env、不发起网络", () => withTem
   assert.ok(!/\brequire\(/.test(source));
 }));
 
+test("capture Worker receives the same vault root used by the Host artifact contract", () => {
+  const source = readFileSync(CLIENT_MODULE, "utf8");
+  assert.ok(
+    /"--source-material", source\.sourceMaterial,\s*"--vault-root", config\.vaultRoot,/u.test(source),
+    "Worker must not fall back to the isolated-test vault while the Host rereads the production artifactPath",
+  );
+});
+
 test("real-feishu-client.mjs 语法检查通过", () => {
   for (const file of [CONFIG_MODULE, CLIENT_MODULE]) {
     const result = spawnSync(process.execPath, ["--check", file], { encoding: "utf8" });
