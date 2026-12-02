@@ -110,4 +110,25 @@ Owner 在飞书讨论公开文章时，希望说「生成 HTML 给我看」后�
 3. 按既有运行手册重启 Host 与网站，核对单实例、current release、健康状态和错误日志；Tunnel 仅在既有验收要求时核对，不无故重启。
 4. Owner 在真实飞书对一篇已完成收录的文章发送「生成 HTML 给我看」；核对 ordinary reply handover、Task／contextId、预览 manifest 与文件哈希，确认没有跨 chat／Owner／文章正文混合。
 5. 匿名访问应跳登录；Owner 登录后在手机视口检查摘要、要点、来源和折叠原文。另用另一篇隔离文章验证 URL 与正文均不同。
-6. 验收证据写回本文件；任何 delivery unknown 先对账，不盲目重发。以上步骤均未执行，需 Owner 明确授权后才能启动。
+6. 验收证据写回本文件；任何 delivery unknown 先对账，不盲目重发。以上步骤在 Owner 明确回复「推送部署」后执行，结果见下节。
+
+## 生产发布与真实验收（2026-12-02）
+
+### 已完成并有证据
+
+- 功能提交为 `8039a5df6ed3035a64dd256a918645b0ebaefdf2`，已 fast-forward 推送到 `main`，未强推。
+- 不可变 release 为 `/Users/hoye/Documents/workspace/syno-personal-butler-releases/20261202T125251134Z-8039a5df6ed3`，`current` 已指向该目录。prepare 完整 gate 为 816 tests／810 pass／6 skipped／0 fail。
+- Host 为 PID `82298`、generation `27`；网站为 PID `82296`；Tunnel 为 PID `8915`，未重启。三者均只有一个 launchd 实例。
+- 网站已通过 bootout／bootstrap 注入 `P5_ARTICLE_PREVIEW_ROOT=/Users/hoye/Documents/workspace/syno-personal-butler/.local-data/article-previews`；修改前 plist 备份为 `/Users/hoye/Documents/workspace/syno-personal-butler/.local-data/launchd-backups/20261202T125341Z-8039a5df/com.syno.butler.radar.plist`。
+- 本地 `127.0.0.1:61210/login` 与公网 `/login` 均返回 200；本地和公网匿名访问 `/reading/000000000000000000000000` 均返回 302 并跳转 `/login`，证明生产 preview root 与登录保护已接线。
+- 真实飞书在没有已验收 capture 时发送「生成 HTML 给我看」，20:59 返回「没有找到本 Chat 中由你最近完成并通过验收的公开文章收录，未生成 HTML。请先发送公开文章链接完成收录。」对应 ordinary reply handover 为 accepted，没有 unknown delivery 或 hold。送达不表示 Owner 已读。
+
+### 正向验收阻塞，不得记为通过
+
+1. 21:03 对 2026-12-02 第 3 条执行一次「跟进 2026-12-02 3」。精确消息事实和 accepted 回复证明 handler 已执行，结果是「雷达操作失败：来源抓取超时」；失败发生在公开来源快照准备阶段，未创建 Task，未调用 Worker。该命令没有重发。
+2. 随后改用第 4 条 OpenRouter 公开文章，创建 `task-radar1275`（native run `2`）。Worker 已调用，但返回标题／摘要未达到既有契约，Host 记录 `no-success-receipt`，未通过 Result Lane；雷达跟进状态为 `failed`，Task 保持 `running`，没有自动重跑模型。
+3. 最后一次改用第 8 条 vLLM 公开文章时，前一失败 Task 仍占用 capture 原生 lane。事件 `radar1291` 只形成 queued native run `3`，未创建 Task，也未再次调用 Worker。Host 领域 Task／queued 快照为空，但统一事实库中该 native run 仍为 queued；本轮未取消、重放或修改生产事实。
+4. 因同一 chat／Owner 没有新的 completed 且 verification passed 的 capture，本轮没有再发送「生成 HTML 给我看」，没有生成真实预览 URL 或 manifest，也没有生产登录态移动端正向截图。不能用失败产物、其他 chat 的对象或手工放置 HTML 冒充验收。
+5. 收尾时 Host 无 active domain Task、pending Decision、unknown delivery、handover pending／hold，reconciliation.blocking=false；上述失败 Task 与 queued native run 是后续单独对账项。BrowserSkill 验收 Session 已停止，既有 daemon 保持单实例运行。
+
+结论：生产代码、release、登录保护和负向飞书分支已验收；真实 capture → 正向 HTML 链接 → manifest／hash → 登录态移动端页面仍未完成。下一步必须先单独处理 capture Worker 失败及 lane 对账，再恢复本计划的正向验收。
