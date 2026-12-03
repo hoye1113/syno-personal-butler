@@ -4,19 +4,19 @@
 
 ## 1. 当前生产基线
 
-2026-12-03 已部署 Host–Worker 隔离集成契约和 Host 状态语义优化。每日采集继续，非周一仅生成最多 8 条静默网站快照，周一从近 7 天候选选择最多 8 条并发送；首页不再推荐累计未读。后续自然调度仍需单独只读验收，状态会漂移，操作前必须重新执行只读检查。
+2026-12-03 已部署直接 URL／「看看＋URL」收录修复：消息 URL 在 Task 前独立抓取、质检并冻结；微信验证墙通过持久 BSK Agent Window 回退，失败不创建 Task 或调用模型。每日采集继续，非周一仅生成最多 8 条静默网站快照，周一从近 7 天候选选择最多 8 条并发送；首页不再推荐累计未读。后续自然调度仍需单独只读验收，状态会漂移，操作前必须重新执行只读检查。
 
 文章 HTML 预览已完成生产正向闭环：`task-radar1159` 通过 Result Lane 后，真实飞书返回登录保护链接；manifest／hash、匿名 302、登录后公网移动视口均已独立验收。历史失败 Task 均已取消并释放 native lane，详见 `/Users/hoye/Documents/workspace/syno-personal-butler-p0-hardening/docs/plans/superagent-p0/CAPTURE-HTML-PREVIEW.md`。
 
 | 项 | 最后确认值 |
 |---|---|
 | 代码目录 | `/Users/hoye/Documents/workspace/syno-personal-butler-releases/current` |
-| 不可变 release | `/Users/hoye/Documents/workspace/syno-personal-butler-releases/20261203T002322620Z-984eb2dd869d` |
-| 生产代码分支 / 提交 | `main` / `984eb2dd869d79df68a3cb9f8434ea7dc7b2cecb` |
+| 不可变 release | `/Users/hoye/Documents/workspace/syno-personal-butler-releases/20261203T053803803Z-4d7fc1e542b8` |
+| 生产代码分支 / 提交 | `main` / `4d7fc1e542b86cf742891666044e335eb95556be` |
 | Host 入口 | `/Users/hoye/Documents/workspace/syno-personal-butler-releases/current/experiments/superagent-p0/real-feishu-client.mjs` |
 | launchd 服务 | `com.syno.butler.host` |
 | plist | `/Users/hoye/Library/LaunchAgents/com.syno.butler.host.plist` |
-| Host PID / generation | `63706` / `32` |
+| Host PID / generation | `44092` / `33` |
 | pending / hold | `0 / 0` |
 | 飞书 adapter | `running=true`、`available=true` |
 | active P5 插件 | `2026.11.22.8` |
@@ -24,9 +24,10 @@
 | Host / 网站共享状态 | `/Users/hoye/Documents/workspace/syno-personal-butler/.local-data/p5-radar-site/state`（`P5_RADAR_STATE_HOME`） |
 | 网站 scheduler 状态 | `/Users/hoye/Documents/workspace/syno-personal-butler/.runtime-p0/p5-scheduler.json`（`P5_RADAR_SCHEDULER_STATE`） |
 | Tunnel | `com.agentconnect.tunnel`，PID `8915`，保留 `console.hoyework.online` 与 `radar.hoyework.online`，本轮未重启 |
+| BSK | `com.syno.butler.bsk`，PID `43995`，daemon `0.6.0`，扩展已连接；plist 为 `/Users/hoye/Library/LaunchAgents/com.syno.butler.bsk.plist`，持久运行且不在单次 capture 自动启动 |
 | Cloudflare Web Analytics | `hoyework.online` 已禁用；未删除站点，未修改或放宽 CSP |
 
-本次 prepare 完整 gate 为 830 tests／824 pass／6 skipped／0 fail，仓库 3611 个文件、7 个活动文档、模块入口审计和 `git diff --check` 全部通过。Host 单实例为 PID `63706`、generation `32`，adapter running／available=true，启动及一次 SIGUSR2 后 phase 均为 ready，刷新记录 `lastRefreshReason=sigusr2-refresh`。`taskCounts` 为 active=0、settled=6、completed=2、cancelled=4；1258、1275、1291、1296 保留 cancel_requested 原始事实，但不再列入 activeTasks。capture queued、pending Decision、unknown delivery、handover pending／hold 均为空，reconciliation.blocking=false。网站保持 PID `82296`，Tunnel 保持 PID `8915`，本轮未重启。真实 `task-radar1159` 的 Result Lane、飞书投递和 HTML 移动端验收证据仍然有效；本轮未调用真实模型或重试历史文章，自然调度 Timer 与翻译降级未触碰。
+本次 prepare 完整 gate 为 835 tests／829 pass／6 skipped／0 fail，仓库 3613 个文件、7 个活动文档、模块入口审计和 `git diff --check` 全部通过。Host 单实例为 PID `44092`、generation `33`，adapter running／available=true，启动及一次 SIGUSR2 后 phase 均为 ready，刷新记录 `lastRefreshReason=sigusr2-refresh`。`taskCounts` 为 active=0、settled=6、completed=2、cancelled=4；1258、1275、1291、1296 保留 cancel_requested 原始事实，但不再列入 activeTasks。capture queued、pending Decision、unknown delivery、handover pending／hold 均为空，reconciliation.blocking=false。BSK 持久服务与浏览器扩展正常，release 在 Host 式最小环境下真实读取目标微信公开文章并冻结 30,356 字节正文，SHA-256 为 `951e95089ade2d8ba56abca0aa05821802391259cad55d91125526090e0357f7`，未包含验证墙；该 smoke 未创建生产 Task、未调用模型。网站保持 PID `82296`，Tunnel 保持 PID `8915`，本轮未重启。真实 `task-radar1159` 的 Result Lane、飞书投递和 HTML 移动端验收证据仍然有效；本轮未重试历史消息，真实飞书新消息终验仍待 Owner 主动重发链接，自然调度 Timer 与翻译降级未触碰。
 
 2026-11-27 自然调度于北京时间 09:30 完成采集、增长榜和 Polymarket，状态均为 `ok`；日报于 10:22 生成，投递为 `accepted`，这不表示用户已读。真实日报 50 条、编号连续，其中 Hacker News Top 30 为 18 条、AI News Radar 为 17 条。已认证 UI 核对了两类来源的详情、证据链接、连续编号和已阅／reaction／收藏操作区，未点击按钮改写生产状态。Polymarket UI 与原始快照均为实际 9 条，“Top 10”是最多 10 条的覆盖范围，不能补写为 10 条；原始响应 SHA-256 为 `40d654c169495269453c1c4630d9a77767633f7e0dcc814292dd7adae0b2c561`。未手动补跑或重发。
 
