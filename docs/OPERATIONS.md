@@ -11,12 +11,12 @@
 | 项 | 最后确认值 |
 |---|---|
 | 代码目录 | `/Users/hoye/Documents/workspace/syno-personal-butler-releases/current` |
-| 不可变 release | `/Users/hoye/Documents/workspace/syno-personal-butler-releases/20261203T061757235Z-dea76dec6cd5` |
-| 生产代码分支 / 提交 | `main` / `dea76dec6cd5250bf52afb4df07b01ae3463b74a` |
+| 不可变 release | `/Users/hoye/Documents/workspace/syno-personal-butler-releases/20261203T072915256Z-d6a2c851815a` |
+| 生产代码分支 / 提交 | `main` / `d6a2c851815a335e2fcfcd6e85378714920176ef` |
 | Host 入口 | `/Users/hoye/Documents/workspace/syno-personal-butler-releases/current/experiments/superagent-p0/real-feishu-client.mjs` |
 | launchd 服务 | `com.syno.butler.host` |
 | plist | `/Users/hoye/Library/LaunchAgents/com.syno.butler.host.plist` |
-| Host PID / generation | `72771` / `34` |
+| Host PID / generation | `7794` / `35` |
 | pending / hold | `0 / 0` |
 | 飞书 adapter | `running=true`、`available=true` |
 | active P5 插件 | `2026.11.22.8` |
@@ -27,7 +27,7 @@
 | BSK | `com.syno.butler.bsk`，PID `43995`，daemon `0.6.0`，扩展已连接；plist 为 `/Users/hoye/Library/LaunchAgents/com.syno.butler.bsk.plist`，持久运行且不在单次 capture 自动启动 |
 | Cloudflare Web Analytics | `hoyework.online` 已禁用；未删除站点，未修改或放宽 CSP |
 
-本次 prepare 完整 gate 为 835 tests／829 pass／6 skipped／0 fail，仓库 3613 个文件、7 个活动文档、模块入口审计和 `git diff --check` 全部通过。Host 单实例为 PID `72771`、generation `34`，adapter running／available=true，启动及一次 SIGUSR2 后 phase 均为 ready，刷新记录 `lastRefreshReason=sigusr2-refresh`。`taskCounts` 为 active=0、settled=6、completed=2、cancelled=4；1258、1275、1291、1296 保留 cancel_requested 原始事实，但不再列入 activeTasks。capture queued、pending Decision、unknown delivery、handover pending／hold 均为空，reconciliation.blocking=false。BSK 持久服务与浏览器扩展正常，release 在 Host 式最小环境下真实读取目标微信公开文章并冻结 30,356 字节正文，SHA-256 为 `951e95089ade2d8ba56abca0aa05821802391259cad55d91125526090e0357f7`，未包含验证墙；该 smoke 未创建生产 Task、未调用模型。网站保持 PID `82296`，Tunnel 保持 PID `8915`，本轮未重启。真实 `task-radar1159` 的 Result Lane、飞书投递和 HTML 移动端验收证据仍然有效；本轮未重试历史消息，截图对应的 Markdown 卡片文本已在新 release 实测路由到 capture 和正确 URL；该历史消息未自动重放，真实飞书新消息终验仍待 Owner 主动重发链接，自然调度 Timer 与翻译降级未触碰。
+本次 prepare 完整 gate 为 836 tests／830 pass／6 skipped／0 fail，仓库 3613 个文件、7 个活动文档、模块入口审计和 `git diff --check` 全部通过。Host 单实例为 PID `7794`、generation `35`，adapter running／available=true，启动及一次 SIGUSR2 后 phase 均为 ready，刷新记录 `lastRefreshReason=sigusr2-refresh`。`taskCounts` 为 active=0、settled=6、completed=2、cancelled=4；1258、1275、1291、1296 保留 cancel_requested 原始事实，但不再列入 activeTasks。capture queued、pending Decision、unknown delivery、handover pending／hold 均为空，reconciliation.blocking=false。新 release 已用生产错误 `正文为空或过短` 实测进入一次 BSK 回退并冻结正确 URL；BSK 持久服务与浏览器扩展正常，release 在 Host 式最小环境下真实读取目标微信公开文章并冻结 30,356 字节正文，SHA-256 为 `951e95089ade2d8ba56abca0aa05821802391259cad55d91125526090e0357f7`，未包含验证墙；该 smoke 未创建生产 Task、未调用模型。网站保持 PID `82296`，Tunnel 保持 PID `8915`，本轮未重启。真实 `task-radar1159` 的 Result Lane、飞书投递和 HTML 移动端验收证据仍然有效；本轮未重试历史消息，截图对应的 Markdown 卡片文本已在新 release 实测路由到 capture 和正确 URL；该历史消息未自动重放，真实飞书新消息终验仍待 Owner 主动重发链接，自然调度 Timer 与翻译降级未触碰。
 
 2026-11-27 自然调度于北京时间 09:30 完成采集、增长榜和 Polymarket，状态均为 `ok`；日报于 10:22 生成，投递为 `accepted`，这不表示用户已读。真实日报 50 条、编号连续，其中 Hacker News Top 30 为 18 条、AI News Radar 为 17 条。已认证 UI 核对了两类来源的详情、证据链接、连续编号和已阅／reaction／收藏操作区，未点击按钮改写生产状态。Polymarket UI 与原始快照均为实际 9 条，“Top 10”是最多 10 条的覆盖范围，不能补写为 10 条；原始响应 SHA-256 为 `40d654c169495269453c1c4630d9a77767633f7e0dcc814292dd7adae0b2c561`。未手动补跑或重发。
 
