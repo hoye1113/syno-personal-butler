@@ -62,10 +62,11 @@ export function routeRoot({
 }) {
   const normalized = text.trim();
   if (normalized === sourceUrl) return { status: "routed", domain: "capture" };
-  const directCapture = /^(?:看看\s*)?(https?:\/\/\S+)$/iu.exec(normalized);
-  if (directCapture) {
+  const directCapture = /^(?:看看\s*)?(?:(https?:\/\/\S+)|\[[^\]\r\n]+\]\((https?:\/\/[^\s)]+)\))$/iu.exec(normalized);
+  const directUrl = directCapture?.[1] || directCapture?.[2];
+  if (directUrl) {
     try {
-      const sourceUrl = new URL(directCapture[1]).toString();
+      const sourceUrl = new URL(directUrl).toString();
       return { status: "routed", domain: "capture", sourceUrl };
     } catch {}
   }

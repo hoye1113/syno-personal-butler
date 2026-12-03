@@ -117,7 +117,11 @@ test("direct article intent routes the message URL instead of the configured def
     assert.deepEqual(runtime.route(sourceUrl, []), {
       status: "routed", domain: "capture", sourceUrl,
     });
+    assert.deepEqual(runtime.route(`看看[当 AI 把写代码加速十倍，线上崩了谁来扛？——快手大前端稳定性 Agent 落地实践](${sourceUrl})`, []), {
+      status: "routed", domain: "capture", sourceUrl,
+    });
     assert.equal(runtime.route(`看看 ${sourceUrl} ${SOURCE_URL}`, []).status, "unsupported");
+    assert.equal(runtime.route(`看看[第一篇](${sourceUrl}) [第二篇](${SOURCE_URL})`, []).status, "unsupported");
   } finally {
     runtime.close();
     rmSync(root, { recursive: true, force: true });
