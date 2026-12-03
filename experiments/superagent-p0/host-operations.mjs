@@ -7,6 +7,16 @@ export const STATUS_SCHEMA = "syno-host-status-v1";
 export const MAX_DELIVERY_RETRY_DELAY_MS = 5 * 60 * 1000;
 export const MAX_DELIVERY_RETRY_COUNT = 3;
 
+export function createHostStatusState() {
+  let phase = "starting";
+  return {
+    update(extra = {}) {
+      if (typeof extra.phase === "string" && extra.phase) phase = extra.phase;
+      return { ...extra, phase };
+    },
+  };
+}
+
 const DOMAINS = ["capture", "knowledge", "idea", "project", "memory"];
 const RULES = {
   "capture.request": { domain: "capture", rule: "公开文章收录" },
@@ -110,7 +120,12 @@ export function buildHostStatus({ db, now = () => Date.now(), handover = null })
   const view = openBusinessView(db);
   const records = rows(view, "records");
   const tasks = records.filter((row) => row.kind === "task");
-  const activeTasks = tasks.filter((row) => row.state !== "completed").map(activeTask)
+  const completedTaskCount = tasks.filter((row) => row.state === "completed").length;
+  const cancelledTaskCount = tasks.filter((row) => row.state === "cancel_requested"
+    && view.get("runs", row.run_id)?.state === "cancelled").length;
+  const activeTasks = tasks.filter((row) => row.state !== "completed"
+    && !(row.state === "cancel_requested" && view.get("runs", row.run_id)?.state === "cancelled"))
+    .map(activeTask)
     .sort((left, right) => left.taskId.localeCompare(right.taskId));
   const queued = queuedFromFacts(view);
   const domains = Object.fromEntries(DOMAINS.map((domain) => [domain, { activeTasks: [], queued: queued[domain] }]));
@@ -149,6 +164,12 @@ export function buildHostStatus({ db, now = () => Date.now(), handover = null })
     domains,
     activeTasks,
     otherActiveTasks,
+    taskCounts: {
+      active: activeTasks.length,
+      settled: completedTaskCount + cancelledTaskCount,
+      completed: completedTaskCount,
+      cancelled: cancelledTaskCount,
+    },
     queued,
     decisions: { pending: decisions },
     deliveries: {

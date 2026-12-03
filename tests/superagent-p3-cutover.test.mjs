@@ -16,6 +16,7 @@ import { acquireHandoverLock, openHostHandover } from "../experiments/superagent
 import {
   MAX_DELIVERY_RETRY_COUNT,
   buildMigrationSnapshot,
+  createHostStatusState,
   openHostOperations,
 } from "../experiments/superagent-p0/host-operations.mjs";
 import {
@@ -147,6 +148,45 @@ test("unified status is complete, read-only and JSON serializable", () => {
     runtime.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("settled cancellations leave activeTasks while raw Task history remains cancelled", () => {
+  const { root, options } = runtimeFixture();
+  const runtime = openNativeButlerRuntime(options);
+  try {
+    const capture = runtime.specialist("capture");
+    const cancelled = capture.begin(message("om_status_cancelled"));
+    capture.fail(cancelled);
+    const running = capture.begin(message("om_status_running"));
+
+    const status = runtime.status();
+    assert.deepEqual(status.activeTasks.map((task) => task.taskId), [running.taskId]);
+    assert.deepEqual(status.domains.capture.activeTasks.map((task) => task.taskId), [running.taskId]);
+    assert.deepEqual(status.taskCounts, { active: 1, settled: 1, completed: 0, cancelled: 1 });
+    const cancelledTrace = capture.trace(cancelled.taskId);
+    assert.equal(cancelledTrace.taskState, "cancel_requested");
+    assert.equal(cancelledTrace.nativeRunState, "cancelled");
+
+    writeCapture(running);
+    capture.complete(running);
+    const completed = runtime.status();
+    assert.deepEqual(completed.activeTasks, []);
+    assert.deepEqual(completed.taskCounts, { active: 0, settled: 2, completed: 1, cancelled: 1 });
+    assert.equal(completed.deliveries.queued.length, 1);
+    assert.equal(completed.reconciliation.blocking, false);
+  } finally {
+    runtime.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("ready lifecycle phase survives an observation-only status refresh", () => {
+  const state = createHostStatusState();
+  assert.equal(state.update({ running: true, phase: "spool-drain" }).phase, "spool-drain");
+  assert.equal(state.update({ running: true, phase: "ready" }).phase, "ready");
+  const refreshed = state.update({ running: true, lastRefreshReason: "sigusr2-refresh" });
+  assert.deepEqual(refreshed, { running: true, lastRefreshReason: "sigusr2-refresh", phase: "ready" });
+  assert.equal(state.update({ running: false, phase: "stopped" }).phase, "stopped");
 });
 
 test("queued work survives a Runtime close/reopen and resumes in Context order", () => {

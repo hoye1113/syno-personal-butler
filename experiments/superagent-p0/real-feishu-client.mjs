@@ -6,6 +6,7 @@ import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { createFeishuDocFromAst } from "../../packages/syno-core/feishu-doc-ast.mjs";
+import { executeCaptureWorker } from "./capture-worker-executor.mjs";
 import { runActivePlugin } from "../../packages/syno-core/plugin-runner.mjs";
 import { RADAR_HELP } from "./p5-radar/command.mjs";
 import { createP5HostRunner, createP5Scheduler } from "./p5-radar/host.mjs";
@@ -14,6 +15,7 @@ import { createRadarSiteStore } from "./p5-radar/site-store.mjs";
 import { buildWeeklyDoc } from "./p5-radar/weekly-doc.mjs";
 import { applyRadarFeedback, prepareRadarCaptureSource, recoverableRadarFollows, resolveQueuedCaptureSource, resolveRadarCandidates, resolveRadarMarkedFollows } from "./p5-radar/follow.mjs";
 import { executePluginCommand } from "./plugin-control.mjs";
+import { createHostStatusState } from "./host-operations.mjs";
 import { resolveRealFeishuConfig } from "./real-feishu-config.mjs";
 
 // Explicit runtime configuration: isolated-test by default, production only when fully specified.
@@ -587,20 +589,14 @@ const captureFromFeishu = async (message, native = butler.specialist("capture"),
   }
   try {
     if (!evidence) {
-      const { stdout } = await execFileAsync(process.execPath, [
-        config.workerPath,
-        "--capture", source.sourcePath,
-        "--source-url", source.sourceUrl,
-        "--source-material", source.sourceMaterial,
-        "--vault-root", config.vaultRoot,
-        "--message-id", message.id,
-        "--task-id", execution.taskId,
-        "--attempt-id", execution.attemptId,
-        "--run-key", message.id,
-        "--evidence", evidencePath,
-        "--receipt", "Native Runtime delivery pending after Result Lane; at_least_once; delivery is not read receipt",
-      ], { timeout: 240_000, maxBuffer: 2 * 1024 * 1024 });
-      evidence = JSON.parse(stdout);
+      evidence = await executeCaptureWorker({
+        workerPath: config.workerPath,
+        source,
+        vaultRoot: config.vaultRoot,
+        messageId: message.id,
+        execution,
+        evidencePath,
+      });
       // Isolated fault injection: the artifact and evidence exist, but Result Lane has not run.
       if (process.env.SYNO_P1_TEST_CRASH_AFTER_WORKER === "1") process.exit(92);
     }
@@ -2134,8 +2130,10 @@ const p5Scheduler = createP5Scheduler({
 
 // Read-only unified Host status: butler.status() plus non-body metadata. It never advances Specialist/Decision/
 // delivery state and never writes spool/reply text, memory values or Worker prompts.
+const hostStatusState = createHostStatusState();
 const writeHostStatus = async (extra = {}) => {
   const status = butler.status();
+  const hostUpdate = hostStatusState.update(extra);
   // A process without the consumer lock never rewrites shared Host status, even if a status writer runs late.
   if (!hostOwnsConsumer) return status;
   const adapterStatus = adapter.status();
@@ -2147,7 +2145,7 @@ const writeHostStatus = async (extra = {}) => {
       appId: config.appId,
       observedAt: new Date().toISOString(),
       adapter: { running: adapterStatus.running, available: adapterStatus.available },
-      ...extra,
+      ...hostUpdate,
     },
   });
   return status;
@@ -2218,7 +2216,7 @@ process.on("SIGUSR1", () => {
 });
 process.on("SIGUSR2", () => {
   if (!hostOwnsConsumer) return;
-  void writeHostStatus({ running: true, phase: "sigusr2-refresh" }).catch((error) => {
+  void writeHostStatus({ running: true, lastRefreshReason: "sigusr2-refresh" }).catch((error) => {
     adapter.lastError = String(error.message || error);
   });
 });
@@ -2271,7 +2269,7 @@ try {
   await writeHostStatus({ running: true, phase: "spool-drain" });
   if (butler.handover.status().pendingCount !== 0) throw new Error("冻结 spool 未清空，拒绝 unfreeze");
   butler.handover.unfreeze({ reason: "host-start-complete" });
-  await writeHostStatus({ running: true, phase: "startup-takeover" });
+  await writeHostStatus({ running: true, phase: "ready" });
   settleReadyGate("ready");
   await recoverRadarFollows();
   if (config.mode === "production") void p5Scheduler.start();

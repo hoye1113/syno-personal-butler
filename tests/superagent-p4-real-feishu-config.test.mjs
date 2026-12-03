@@ -210,12 +210,24 @@ test("解析不创建目录、不改传入 env、不发起网络", () => withTem
   assert.ok(!/\brequire\(/.test(source));
 }));
 
-test("capture Worker receives the same vault root used by the Host artifact contract", () => {
+test("Host capture path delegates to the Worker executor with its own vault root", () => {
   const source = readFileSync(CLIENT_MODULE, "utf8");
   assert.ok(
-    /"--source-material", source\.sourceMaterial,\s*"--vault-root", config\.vaultRoot,/u.test(source),
-    "Worker must not fall back to the isolated-test vault while the Host rereads the production artifactPath",
+    /executeCaptureWorker\(\{[\s\S]*?source,\s*vaultRoot: config\.vaultRoot,[\s\S]*?execution,[\s\S]*?evidencePath,?\s*\}\)/u.test(source),
+    "The integration-tested executor must receive the same Host vault root used by Result Lane",
   );
+});
+
+test("Host startup publishes ready and SIGUSR2 preserves that lifecycle phase", () => {
+  const source = readFileSync(CLIENT_MODULE, "utf8");
+  const startup = source.slice(
+    source.indexOf('butler.handover.unfreeze({ reason: "host-start-complete" })'),
+    source.indexOf('await recoverRadarFollows();'),
+  );
+  assert.match(startup, /writeHostStatus\(\{ running: true, phase: "ready" \}\);\s*settleReadyGate\("ready"\)/u);
+  const refresh = source.slice(source.indexOf('process.on("SIGUSR2"'), source.indexOf("try {", source.indexOf('process.on("SIGUSR2"')));
+  assert.match(refresh, /lastRefreshReason: "sigusr2-refresh"/u);
+  assert.doesNotMatch(refresh, /phase:/u);
 });
 
 test("real-feishu-client.mjs 语法检查通过", () => {
