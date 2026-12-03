@@ -1,7 +1,7 @@
 # Capture 生产可靠性下一轮优化 Plan
 
-> 日期：2026-12-03。状态：两个 P1 已在隔离工作树实施并通过完整 gate；P2 未启动。
-> 本文件不授权提交、推送、部署或重启。
+> 日期：2026-12-03。状态：两个 P1 已提交、推送、部署并完成生产状态验收；P2 未启动。
+> 后续任何代码变更、真实文章回归或人工重试仍需新的 Owner 授权。
 
 ## 背景与证据
 
@@ -74,7 +74,7 @@
 - 三个定向文件合计 32 tests／32 pass。完整 `corepack pnpm run gate` 为 830 tests／824 pass／6 skipped／0 fail；Repository 3611 files、active docs 7 files，`unclassifiedUnreachable=[]`、`staleRetainedModules=[]`，`git diff --check` 通过。完整输出：`/Users/hoye/.claude/projects/-Users-hoye-Documents-workspace/98500275-ae3c-4b4c-8e12-57ec8ef30b2a/tool-results/b5uknmbam.txt`。
 - 本轮未读取生产数据库、配置、Inbox 或 vault，未调用真实模型或飞书，未重试 1258／1275／1291／1296，未触碰自然调度 Timer、翻译降级、提交、推送、release 或生产进程。
 
-## 下一轮发布 Plan（等待 Owner 授权）
+## 下一轮发布 Plan（已执行）
 
 目标：把已通过 gate 的两个 P1 发布到现有 Host，并验收新状态语义，不自动重试历史失败文章。
 
@@ -82,3 +82,12 @@
 2. 在授权窗口 prepare／activate 新不可变 release，重启唯一 Host；不得并行启动第二个消费者。
 3. 只读验收启动后 `phase=ready`，发送一次 SIGUSR2 后仍为 ready 且记录 refresh reason；核对历史已取消 Task 不再计入 active，queued、unknown delivery、pending／hold 与 reconciliation 含义不变。
 4. 只有 Owner 明确提供或指定新公开文章时，才追加真实 capture／飞书回归；不得借发布验收自动重跑 1258／1275／1291／1296。
+
+## 生产发布与状态验收（2026-12-03）
+
+- 功能提交 `984eb2dd869d79df68a3cb9f8434ea7dc7b2cecb` 已 fast-forward 推送到 `main`，未强推。prepare 再次得到 830 tests／824 pass／6 skipped／0 fail，完整输出：`/Users/hoye/.claude/projects/-Users-hoye-Documents-workspace/98500275-ae3c-4b4c-8e12-57ec8ef30b2a/tool-results/b22bdn16g.txt`。
+- 不可变 release `/Users/hoye/Documents/workspace/syno-personal-butler-releases/20261203T002322620Z-984eb2dd869d` 已激活，`current` 指向该目录。上一 release `/Users/hoye/Documents/workspace/syno-personal-butler-releases/20261202T155119399Z-d51ecd79dbe1` 保留用于回滚。
+- 既有 launchd Host 已重启，实际只有一个消费者：PID `63706`、generation `32`，adapter running／available=true。启动后 `phase=ready`。
+- 对新 PID 只发送一次 SIGUSR2 后，`phase` 仍为 ready，`lastRefreshReason=sigusr2-refresh`，observedAt 从 `2026-12-03T00:23:54.427Z` 推进到 `2026-12-03T00:24:16.174Z`。
+- `taskCounts={active:0,settled:6,completed:2,cancelled:4}`，activeTasks 为空；1258／1275／1291／1296 不再被计为 active，原始 Task 事实没有改写。五领域 queued、unknown delivery、handover pending／hold 均为 0，reconciliation.blocking=false。
+- 本轮没有真实 capture 或飞书文章回归，没有重试历史失败对象，没有重启网站或 Tunnel，没有触碰自然调度 Timer 和翻译降级。P2 显式人工重试仍未实施。
