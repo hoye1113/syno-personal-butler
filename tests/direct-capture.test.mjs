@@ -98,6 +98,25 @@ test("a verification wall falls back to the same URL in a browser and completes 
   assert.equal(capture.complete(execution).taskState, "completed");
 });
 
+test("a short direct response falls back to the same URL instead of rejecting before BSK", async (t) => {
+  const { home } = fixture(t);
+  const browserCalls = [];
+  const browserText = "短正文直抓后由浏览器取得完整微信正文。".repeat(20);
+  const source = await prepareDirectCaptureSource({
+    home, messageId: "om_short", sourceUrl: DIRECT_URL,
+    fetchArticle: async () => { throw new Error("正文为空或过短"); },
+    browserCapture: {
+      async capture(input) {
+        browserCalls.push(input);
+        return { status: "completed", finalUrl: DIRECT_URL, content: browserText, truncated: false };
+      },
+    },
+  });
+  assert.deepEqual(browserCalls, [{ workflowId: "workflow-direct-om-short", exactUrl: DIRECT_URL }]);
+  assert.equal(source.sourceMaterial, "verified-public-browser-snapshot");
+  assert.ok(readFileSync(source.sourcePath, "utf8").includes(browserText));
+});
+
 test("a verification wall or unsafe URL fails before any direct capture source is accepted", async (t) => {
   const { home, runtime } = fixture(t);
   const browserCalls = [];

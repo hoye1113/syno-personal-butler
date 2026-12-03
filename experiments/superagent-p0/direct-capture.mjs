@@ -43,7 +43,8 @@ export async function prepareDirectCaptureSource({ home, messageId, sourceUrl: i
     content = String(fetched.text || fetched.content || fetched || "").trim();
     assertValidSource({ text: content, url: sourceUrl, truncated: fetched.truncated === true });
   } catch (error) {
-    if (error.code !== "SOURCE_VERIFICATION_REQUIRED") throw error;
+    // Legacy proxy fetching reports its bounded short-content failure without an error code.
+    if (error.code !== "SOURCE_VERIFICATION_REQUIRED" && error.message !== "正文为空或过短") throw error;
     const browser = browserCapture ?? new BrowserCaptureAdapter();
     const observation = await browser.capture({
       workflowId: `workflow-direct-${messageId.replaceAll("_", "-")}`,
