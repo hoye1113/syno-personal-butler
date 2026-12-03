@@ -62,6 +62,13 @@ export function routeRoot({
 }) {
   const normalized = text.trim();
   if (normalized === sourceUrl) return { status: "routed", domain: "capture" };
+  const directCapture = /^(?:看看\s*)?(https?:\/\/\S+)$/iu.exec(normalized);
+  if (directCapture) {
+    try {
+      const sourceUrl = new URL(directCapture[1]).toString();
+      return { status: "routed", domain: "capture", sourceUrl };
+    } catch {}
+  }
   const radar = parseRadarCommand(normalized);
   if (radar) return { status: "routed", domain: "radar", ...radar };
   const plugin = parsePluginCommand(normalized);

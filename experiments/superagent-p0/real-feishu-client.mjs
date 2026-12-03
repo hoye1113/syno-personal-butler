@@ -7,6 +7,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { createFeishuDocFromAst } from "../../packages/syno-core/feishu-doc-ast.mjs";
 import { executeCaptureWorker } from "./capture-worker-executor.mjs";
+import { prepareDirectCaptureSource } from "./direct-capture.mjs";
 import { runActivePlugin } from "../../packages/syno-core/plugin-runner.mjs";
 import { RADAR_HELP } from "./p5-radar/command.mjs";
 import { createP5HostRunner, createP5Scheduler } from "./p5-radar/host.mjs";
@@ -1232,8 +1233,10 @@ const trackRadarFollow = (follow, { recovery = false } = {}) => trackCapture((as
     }
   }
 })());
-const startCapture = (message) => {
-  trackCapture(captureFromFeishu(message)
+const startCapture = (message, source = null) => {
+  const native = source ? butler.captureSource(source) : butler.specialist("capture");
+  const resolvedSource = source ?? { sourcePath: config.sourcePath, sourceUrl: config.sourceUrl, sourceMaterial: "verified-public-browser-snapshot" };
+  trackCapture(captureFromFeishu(message, native, resolvedSource)
     .then((result) => result?.queued ? null : requestCaptureDrain())
     .catch((error) => appendCaptureEvent({ messageId: message.id, status: "background-capture-failed", error: String(error.message || error).slice(0, 300), at: new Date().toISOString() })));
 };
@@ -2003,7 +2006,22 @@ const handleMessage = async (message) => {
   if (routed.domain === "plugin") return pluginFromFeishu(routed);
   if (routed.domain === "capture") {
     if (routed.action === "html-preview") return captureHtmlPreviewFromFeishu(message);
-    startCapture(message);
+    let source = null;
+    if (routed.sourceUrl && routed.sourceUrl !== config.sourceUrl) {
+      try {
+        source = await prepareDirectCaptureSource({
+          home: p5Home, messageId: message.id, sourceUrl: routed.sourceUrl, proxy: process.env.P5_PROXY || "",
+        });
+      } catch (error) {
+        const detail = String(error.message || error).slice(0, 300);
+        await appendCaptureEvent({
+          messageId: message.id, status: "direct-capture-source-rejected", sourceUrl: routed.sourceUrl,
+          error: detail, at: new Date().toISOString(),
+        });
+        return { text: `公开文章来源准备失败，未创建 Task 或调用模型：${detail}` };
+      }
+    }
+    startCapture(message, source);
     return { deferredDelivery: true };
   }
   if (routed.domain === "knowledge") return knowledgeFromFeishu(message, routed, candidates);

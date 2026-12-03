@@ -106,6 +106,24 @@ test("unified Runtime restart does not rewrite identical rules", () => {
   }
 });
 
+test("direct article intent routes the message URL instead of the configured default source", () => {
+  const { root, options } = fixture();
+  const runtime = openNativeButlerRuntime(options);
+  try {
+    const sourceUrl = "https://mp.weixin.qq.com/s/c0ZCogDPFyonSrOnyAOXmg";
+    assert.deepEqual(runtime.route(`看看${sourceUrl}`, []), {
+      status: "routed", domain: "capture", sourceUrl,
+    });
+    assert.deepEqual(runtime.route(sourceUrl, []), {
+      status: "routed", domain: "capture", sourceUrl,
+    });
+    assert.equal(runtime.route(`看看 ${sourceUrl} ${SOURCE_URL}`, []).status, "unsupported");
+  } finally {
+    runtime.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("capture html intent routes explicitly and never steals project or idea text", () => {
   const { root, options } = fixture();
   const runtime = openNativeButlerRuntime(options);

@@ -218,6 +218,19 @@ test("Host capture path delegates to the Worker executor with its own vault root
   );
 });
 
+test("Host freezes a direct message URL before starting capture and fails without a Task", () => {
+  const source = readFileSync(CLIENT_MODULE, "utf8");
+  const branch = source.slice(
+    source.indexOf('if (routed.domain === "capture")'),
+    source.indexOf('if (routed.domain === "knowledge")'),
+  );
+  assert.match(branch, /prepareDirectCaptureSource\(\{[\s\S]*?messageId: message\.id,[\s\S]*?sourceUrl: routed\.sourceUrl/u);
+  assert.match(branch, /return \{ text: `公开文章来源准备失败，未创建 Task 或调用模型/u);
+  assert.match(branch, /startCapture\(message, source\)/u);
+  const start = source.slice(source.indexOf("const startCapture ="), source.indexOf("const backgroundIdeas"));
+  assert.match(start, /butler\.captureSource\(source\)/u);
+});
+
 test("Host startup publishes ready and SIGUSR2 preserves that lifecycle phase", () => {
   const source = readFileSync(CLIENT_MODULE, "utf8");
   const startup = source.slice(
